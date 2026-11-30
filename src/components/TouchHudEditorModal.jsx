@@ -1,7 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, Check, Move, RotateCcw, X } from 'lucide-react';
 import {
-  DEFAULT_TOUCH_HUD_CONFIG,
+  getDefaultTouchHudConfig,
   mirrorTouchHudPositions,
   normalizeTouchHudConfig,
 } from '../utils/touchHudConfig.js';
@@ -13,26 +13,35 @@ const DRAG_ITEMS = [
   { id: 'kick', label: 'ĐÁ', icon: '🦵', sizePx: 54, color: 'border-white/40 bg-black/35 text-white' },
 ];
 
-export default function TouchHudEditorModal({ open, config, onSave, onClose }) {
-  const [draft, setDraft] = useState(() => normalizeTouchHudConfig(config));
+export default function TouchHudEditorModal({ open, orientation = 'portrait', config, onSave, onClose }) {
+  const [draft, setDraft] = useState(() => normalizeTouchHudConfig(config, orientation));
   const [draggingId, setDraggingId] = useState(null);
   const dragStateRef = useRef(null);
+
+  useEffect(() => {
+    if (open) {
+      setDraft(normalizeTouchHudConfig(config, orientation));
+    }
+  }, [open, orientation, config]);
 
   if (!open) return null;
 
   const updatePosFromPointer = (id, clientX, clientY) => {
     const w = window.innerWidth || 390;
     const h = window.innerHeight || 844;
-    const xPct = Math.max(7, Math.min(93, (clientX / w) * 100));
-    const yPct = Math.max(16, Math.min(90, (clientY / h) * 100));
+    const xPct = Math.max(8, Math.min(92, (clientX / w) * 100));
+    const yPct = Math.max(18, Math.min(86, (clientY / h) * 100));
     setDraft((prev) =>
-      normalizeTouchHudConfig({
-        ...prev,
-        positions: {
-          ...prev.positions,
-          [id]: { xPct, yPct },
+      normalizeTouchHudConfig(
+        {
+          ...prev,
+          positions: {
+            ...prev.positions,
+            [id]: { xPct, yPct },
+          },
         },
-      })
+        orientation
+      )
     );
   };
 
@@ -75,7 +84,7 @@ export default function TouchHudEditorModal({ open, config, onSave, onClose }) {
         <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
           <div className="flex items-center gap-1.5 font-brand text-amber-300 text-sm">
             <Move className="w-4 h-4" />
-            <span>KÉO-THẢ VỊ TRÍ NÚT CẢM ỨNG</span>
+            <span>KÉO-THẢ ({orientation === 'landscape' ? 'MÀN NGANG' : 'MÀN DỌC'})</span>
           </div>
           <button
             type="button"
@@ -104,7 +113,7 @@ export default function TouchHudEditorModal({ open, config, onSave, onClose }) {
 
           <button
             type="button"
-            onClick={() => setDraft((p) => mirrorTouchHudPositions(p))}
+            onClick={() => setDraft((p) => mirrorTouchHudPositions(p, orientation))}
             className="ggd-btn bg-[#2a211f] text-amber-200 px-2 py-1.5 text-[11px]"
           >
             <ArrowLeftRight className="w-3.5 h-3.5" />
@@ -148,11 +157,11 @@ export default function TouchHudEditorModal({ open, config, onSave, onClose }) {
         <div className="flex items-center justify-between gap-2 pt-0.5">
           <button
             type="button"
-            onClick={() => setDraft(DEFAULT_TOUCH_HUD_CONFIG)}
+            onClick={() => setDraft(getDefaultTouchHudConfig(orientation))}
             className="ggd-btn bg-[#2c2220] text-slate-200 px-2.5 py-1.5 text-[11px]"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Mặc định</span>
+            <span>Mặc định ({orientation === 'landscape' ? 'Ngang' : 'Dọc'})</span>
           </button>
           <span className="text-[10px] text-slate-300 text-center">Kéo thẳng các nút bên dưới 👇</span>
           <button

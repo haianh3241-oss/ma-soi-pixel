@@ -1,11 +1,15 @@
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_TOUCH_HUD_CONFIG } from '../utils/touchHudConfig.js';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DEFAULT_TOUCH_HUD_CONFIG,
+  resolveActionButtonsNonOverlapPx,
+} from '../utils/touchHudConfig.js';
 
 function VirtualJoystick({
   enabled = true,
   showJoystick = true,
   showJump = true,
-  actionSlots = null, // { primary: { icon, label, title, gradient, cooldownPct, disabled, onTrigger }, secondary: ... }
+  viewportSize = { w: 390, h: 844 },
+  actionSlots = null, // { primary: { icon, label, title, cooldownPct, disabled, onTrigger }, secondary: ... }
   hudConfig = DEFAULT_TOUCH_HUD_CONFIG,
   onMove,
   onJump,
@@ -26,8 +30,13 @@ function VirtualJoystick({
   const isFloating = hudConfig.joystickMode !== 'fixed';
   const leftHanded = Boolean(hudConfig.leftHanded);
   const scale = hudConfig.buttonScale || 1;
-  const opacity = hudConfig.opacity ?? 0.92;
+  const opacity = hudConfig.opacity ?? 0.9;
   const positions = hudConfig.positions || DEFAULT_TOUCH_HUD_CONFIG.positions;
+
+  const btnPx = useMemo(
+    () => resolveActionButtonsNonOverlapPx(positions, viewportSize.w, viewportSize.h, scale),
+    [positions, viewportSize.w, viewportSize.h, scale]
+  );
 
   const resetStick = useCallback(() => {
     activePointerRef.current = null;
@@ -249,8 +258,8 @@ function VirtualJoystick({
               if (!secondaryBtn.disabled) secondaryBtn.onTrigger?.();
             }}
             style={{
-              left: `${positions.kick.xPct}%`,
-              top: `${positions.kick.yPct}%`,
+              left: `${btnPx.kick.left}px`,
+              top: `${btnPx.kick.top}px`,
               transform: `translate(-50%, -50%) scale(${scale})`,
               opacity: secondaryBtn.disabled ? Math.max(0.28, opacity * 0.45) : opacity,
             }}
@@ -282,8 +291,8 @@ function VirtualJoystick({
               if (!primaryBtn.disabled) primaryBtn.onTrigger?.();
             }}
             style={{
-              left: `${positions.punch.xPct}%`,
-              top: `${positions.punch.yPct}%`,
+              left: `${btnPx.punch.left}px`,
+              top: `${btnPx.punch.top}px`,
               transform: `translate(-50%, -50%) scale(${scale})`,
               opacity: primaryBtn.disabled ? Math.max(0.28, opacity * 0.45) : opacity,
             }}
@@ -314,8 +323,8 @@ function VirtualJoystick({
               onJump?.();
             }}
             style={{
-              left: `${positions.jump.xPct}%`,
-              top: `${positions.jump.yPct}%`,
+              left: `${btnPx.jump.left}px`,
+              top: `${btnPx.jump.top}px`,
               transform: `translate(-50%, -50%) scale(${scale})`,
               opacity,
             }}

@@ -26,7 +26,51 @@ export function generateRoomCode() {
   return code;
 }
 
-export function createRoom(hostPlayer, code) {
+export function sanitizeRoomSettings(rawSettings, fallbackCount = 6) {
+  const base = {
+    roleCounts: getBalancedRoles(fallbackCount),
+    mayorMode: 'hidden',
+    discussSeconds: 90,
+    nightSeconds: 35,
+    defenseSeconds: 15,
+    verdictSeconds: 15,
+    enableWills: true,
+  };
+  if (!rawSettings || typeof rawSettings !== 'object') {
+    return { settings: base, customRolesLocked: false };
+  }
+
+  let hasCustomRoles = false;
+  const cleanRoles = {};
+  if (rawSettings.roleCounts && typeof rawSettings.roleCounts === 'object') {
+    for (const roleId of Object.keys(ROLES)) {
+      const val = Math.max(0, Math.min(16, Math.round(Number(rawSettings.roleCounts[roleId]) || 0)));
+      cleanRoles[roleId] = val;
+      if (val > 0) hasCustomRoles = true;
+    }
+  }
+
+  const clampSec = (val, min, max, def) => {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : def;
+  };
+
+  return {
+    settings: {
+      roleCounts: hasCustomRoles ? cleanRoles : base.roleCounts,
+      mayorMode: rawSettings.mayorMode === 'reveal' ? 'reveal' : 'hidden',
+      discussSeconds: clampSec(rawSettings.discussSeconds, 30, 300, base.discussSeconds),
+      nightSeconds: clampSec(rawSettings.nightSeconds, 15, 180, base.nightSeconds),
+      defenseSeconds: clampSec(rawSettings.defenseSeconds, 5, 90, base.defenseSeconds),
+      verdictSeconds: clampSec(rawSettings.verdictSeconds, 5, 90, base.verdictSeconds),
+      enableWills: typeof rawSettings.enableWills === 'boolean' ? rawSettings.enableWills : base.enableWills,
+    },
+    customRolesLocked: hasCustomRoles,
+  };
+}
+
+export function createRoom(hostPlayer, code, savedSettings = null) {
+  const { settings, customRolesLocked } = sanitizeRoomSettings(savedSettings, 6);
   return {
     code,
     hostId: hostPlayer.id,
@@ -36,16 +80,10 @@ export function createRoom(hostPlayer, code) {
     phaseEndsAt: null,
     positionResetSeq: 1,
     extensionUsedToday: false,
+    wolfExtensionUsedTonight: false,
+    customRolesLocked,
     players: [hostPlayer],
-    settings: {
-      roleCounts: getBalancedRoles(6),
-      mayorMode: 'hidden', // 'hidden' | 'reveal'
-      discussSeconds: 90,
-      nightSeconds: 35,
-      defenseSeconds: 15,
-      verdictSeconds: 15,
-      enableWills: true,
-    },
+    settings,
     // Secret game state (never leaked to clients prematurely)
     lovers: [], // [id1, id2]
     lastGuardedId: null,
@@ -355,6 +393,7 @@ export function enterNight(room) {
   room.accusedId = null;
   room.verdictVotes = {};
   room.extensionUsedToday = false;
+  room.wolfExtensionUsedTonight = false;
 
   assignFixedSleepSpots(room.players);
   room.positionResetSeq = (room.positionResetSeq || 0) + 1;
@@ -444,8 +483,9 @@ export function computeWolfTarget(room) {
     return consensus.agreedTargetId;
   }
 
-  // Timeout fallback: if one target has strictly more votes (e.g. 2-1 or 1 voted while 1 AFK), bite that target.
-  // If wolves actively split 1-1 tie, no bite happens (bầy Sói không thống nhất được con mồi).
+  // Timeout fallback: Wolves NEVER miss a bite!
+  // 1) Majority vote wins; 2) Tie/split picks randomly among the wolf-voted targets;
+  // 3) If no wolf voted in time, pick a random living non-wolf villager.
   const votesMap = room.nightActions?.wolfVotes || {};
   const counts = {};
   for (const wid of consensus.aliveWolfIds) {
@@ -466,8 +506,13 @@ export function computeWolfTarget(room) {
       top.push(id);
     }
   }
-  if (top.length !== 1 || max === 0) return null;
-  return top[0];
+  if (top.length > 0 && max > 0) {
+    return top[Math.floor(Math.random() * top.length)];
+  }
+
+  const fallbackPool = getAlivePlayers(room).filter((pl) => !isWolfRole(pl.role));
+  if (fallbackPool.length === 0) return null;
+  return fallbackPool[Math.floor(Math.random() * fallbackPool.length)].id;
 }
 
 export function enterLateNight(room) {
@@ -1145,6 +1190,8 @@ export function sanitizeRoomForPlayer(room, viewerId) {
         convertedOnDay: viewer.convertedOnDay || null,
         wolfVotes: viewerIsWolf && room.phase === PHASES.NIGHT ? room.nightActions.wolfVotes : {},
         wolfConsensus: viewerIsWolf && room.phase === PHASES.NIGHT ? getWolfConsensusState(room) : null,
+        wolfExtensionUsedTonight:
+          viewerIsWolf && room.phase === PHASES.NIGHT ? Boolean(room.wolfExtensionUsedTonight) : false,
         curseActive: viewerIsWolf && room.phase === PHASES.NIGHT ? Boolean(room.nightActions.curseActive) : false,
         wolfLocked: viewerIsWolf && room.phase === PHASES.NIGHT ? Boolean(room.nightActions.wolfLocked) : false,
         canMove: canPlayerMoveNow(room, viewer),

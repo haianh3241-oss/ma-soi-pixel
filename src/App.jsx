@@ -26,6 +26,25 @@ import { sfx } from './audio/sfx.js';
 const ArtStudioPreview = lazy(() => import('./components/ArtStudioPreview.jsx'));
 
 const SESSION_KEY = 'macho_active_session';
+const SAVED_ROOM_SETTINGS_KEY = 'macho_saved_room_settings';
+
+function readSavedRoomSettings() {
+  try {
+    const raw = localStorage.getItem(SAVED_ROOM_SETTINGS_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRoomSettingsLocal(settings) {
+  if (!settings || typeof settings !== 'object') return;
+  try {
+    localStorage.setItem(SAVED_ROOM_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function getOrCreateClientId() {
   let id = localStorage.getItem('masoi_client_id');
@@ -257,8 +276,16 @@ export default function App() {
   const voiceChat = useVoiceChat({ socket, room, myId, voicePerms });
   const me = useMemo(() => room?.players?.find((p) => p.id === myId) || null, [room, myId]);
 
+  // Persist host's room & role settings automatically so creating a new room after leaving restores them 1:1
+  useEffect(() => {
+    if (room?.settings && room.hostId === myId) {
+      saveRoomSettingsLocal(room.settings);
+    }
+  }, [room?.settings, room?.hostId, myId]);
+
   const handleCreateRoom = ({ name, avatarId, will }, cb) => {
-    socket?.emit('room:create', { clientId: myId, name, avatarId, will }, (res) => {
+    const savedSettings = readSavedRoomSettings();
+    socket?.emit('room:create', { clientId: myId, name, avatarId, will, savedSettings }, (res) => {
       if (res?.ok && res.playerId) {
         setMyId(res.playerId);
         setLobbyViewMode('courtyard');
@@ -466,17 +493,18 @@ export default function App() {
             onDayVote={(targetId) => socket?.emit('game:dayVote', { targetId })}
             onToggleSkip={() => socket?.emit('game:toggleSkip')}
             onExtendDiscuss={() => socket?.emit('game:extendDiscuss')}
+            onExtendWolfNight={() => socket?.emit('game:extendWolfNight')}
             onVerdictVote={(choice) => socket?.emit('game:verdictVote', { choice })}
             onInteract={(targetId, itemId) => socket?.emit('room:interact', { targetId, itemId })}
           />
 
           {/* TOP-LEFT: Role Card + Role Deck Overview (In-game only) */}
           {inGame && (
-            <div className="absolute top-2.5 left-2.5 z-40 flex items-center gap-1.5">
+            <div className="absolute top-2 left-2 z-40 flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setRoleOpen((o) => !o)}
-                className="sc-btn-blue px-2.5 py-2 text-xs"
+                className="sc-btn-blue px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs"
                 title="Xem vai trò của bạn"
               >
                 {myRoleDef ? (
@@ -484,16 +512,16 @@ export default function App() {
                 ) : (
                   <span className="text-base leading-none">👁️</span>
                 )}
-                <span className="hidden sm:inline">{myRoleDef?.name || 'Khán giả'}</span>
+                <span className="hidden lg:inline">{myRoleDef?.name || 'Khán giả'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setDeckOpen(true)}
-                className="ggd-btn bg-[#1f274a]/95 px-2.5 py-2 text-xs text-sky-300"
+                className="ggd-btn bg-[#1f274a]/95 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs text-sky-300"
                 title="Xem ván này có những role gì"
               >
                 <ClipboardList className="w-4 h-4" />
-                <span className="hidden sm:inline">Role ván này</span>
+                <span className="hidden lg:inline">Role ván này</span>
               </button>
             </div>
           )}
@@ -539,13 +567,13 @@ export default function App() {
             </div>
           )}
 
-          {/* RIGHT SIDE: Supercell Double-Ring Mic + Throw Bag (shifted slightly up to leave room for Mobile Action Cluster) */}
-          <div className="absolute right-2.5 top-[38%] -translate-y-1/2 z-40 flex flex-col items-end gap-2.5">
+          {/* RIGHT SIDE: Supercell Double-Ring Mic + Throw Bag (kept high at top-[26%] so Portrait/Landscape action buttons never collide) */}
+          <div className="absolute right-2.5 top-[27%] -translate-y-1/2 z-40 flex flex-col items-end gap-2">
             <button
               type="button"
               onClick={voiceChat.toggleMic}
               disabled={!voicePerms?.canSpeak && voiceChat.micPermission === 'granted'}
-              className={`sc-btn-mic w-14 h-14 shadow-xl ${
+              className={`sc-btn-mic w-12 h-12 sm:w-14 sm:h-14 shadow-xl ${
                 voiceChat.micEnabled
                   ? voicePerms?.channel === 'wolf'
                     ? 'bg-gradient-to-b from-red-500 to-red-700 text-white'
@@ -608,11 +636,11 @@ export default function App() {
                   setChatOpen(true);
                   setUnreadCount(0);
                 }}
-                className="sc-btn-blue px-3.5 py-2.5 text-xs"
+                className="sc-btn-blue px-3 py-2 text-xs"
                 title="Mở Khung Chat"
               >
-                <MessageSquare className="w-5 h-5" />
-                <span className="hidden sm:inline">Mở Chat</span>
+                <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5" />
+                <span className="hidden lg:inline">Mở Chat</span>
                 {unreadCount > 0 && (
                   <span className="ml-1 rounded-full bg-rose-600 border border-black px-1.5 text-[10px] text-white">
                     {unreadCount}

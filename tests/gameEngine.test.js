@@ -405,13 +405,17 @@ test('2-Wolf night consensus requires both living wolves to agree on the SAME ta
   assert.equal(cons.votedCount, 1);
   assert.equal(checkEarlyNightComplete(room), false);
 
-  // Wolf 2 (p5) disagrees and picks p2 -> SPLIT, still NOT unanimous & timeout returns null!
+  // Wolf 2 (p5) disagrees and picks p2 -> SPLIT, still NOT unanimous, yet timeout NEVER misses (picks 1 of p1/p2)!
   room.nightActions.wolfVotes = { p4: 'p1', p5: 'p2' };
   cons = getWolfConsensusState(room);
   assert.equal(cons.isUnanimous, false);
   assert.equal(cons.split, true);
   assert.equal(checkEarlyNightComplete(room), false);
-  assert.equal(computeWolfTarget(room), null);
+  assert.ok(['p1', 'p2'].includes(computeWolfTarget(room)), 'Split timeout still bites one of the wolf-picked targets');
+
+  // Even with 0 wolf votes at timeout, wolves never miss (auto-picks a living non-wolf villager)
+  room.nightActions.wolfVotes = {};
+  assert.ok(['p1', 'p2', 'p3'].includes(computeWolfTarget(room)), 'Zero-vote timeout picks a random living villager');
 
   // Wolf 2 switches to p1 -> UNANIMOUS! Both agreed on p1, YET Early Night stays open until explicit confirm (wolfLocked)!
   room.nightActions.wolfVotes = { p4: 'p1', p5: 'p1' };
@@ -433,4 +437,54 @@ test('2-Wolf night consensus requires both living wolves to agree on the SAME ta
   assert.equal(cons.allConfirmed, true);
   room.nightActions.wolfLocked = true;
   assert.equal(checkEarlyNightComplete(room), true);
+});
+
+test('createRoom preserves savedSettings & customRolesLocked across new rooms, and Touch HUD prevents overlap in Portrait/Landscape', async () => {
+  const host = createPlayer({ id: 'h1', name: 'ChuPhong', avatarId: 'blacksmith' });
+  const saved = {
+    roleCounts: { werewolf: 2, cursed_wolf: 1, seer: 1, witch: 1, villager: 3 },
+    mayorMode: 'reveal',
+    discussSeconds: 120,
+    nightSeconds: 50,
+    enableWills: false,
+  };
+  const room = createRoom(host, 'SAVE01', saved);
+  assert.equal(room.customRolesLocked, true);
+  assert.deepEqual(room.settings.roleCounts, {
+    werewolf: 2,
+    cursed_wolf: 1,
+    seer: 1,
+    witch: 1,
+    guard: 0,
+    hunter: 0,
+    cupid: 0,
+    elder: 0,
+    mayor: 0,
+    jester: 0,
+    villager: 3,
+  });
+  assert.equal(room.settings.mayorMode, 'reveal');
+  assert.equal(room.settings.discussSeconds, 120);
+  assert.equal(room.settings.nightSeconds, 50);
+  assert.equal(room.settings.enableWills, false);
+
+  const { DEFAULT_PORTRAIT_HUD_CONFIG, DEFAULT_LANDSCAPE_HUD_CONFIG, resolveActionButtonsNonOverlapPx } = await import(
+    '../src/utils/touchHudConfig.js'
+  );
+  const checkNoOverlap = (cfg, vw, vh) => {
+    const px = resolveActionButtonsNonOverlapPx(cfg.positions, vw, vh, cfg.buttonScale);
+    const pairs = [
+      ['jump', 'punch', 32 * cfg.buttonScale + 28 * cfg.buttonScale],
+      ['jump', 'kick', 32 * cfg.buttonScale + 28 * cfg.buttonScale],
+      ['punch', 'kick', 28 * cfg.buttonScale + 28 * cfg.buttonScale],
+    ];
+    for (const [a, b, minRadiusSum] of pairs) {
+      const dist = Math.hypot(px[a].left - px[b].left, px[a].top - px[b].top);
+      assert.ok(dist >= minRadiusSum + 8, `${a}-${b} overlapped at ${vw}x${vh}: dist=${dist}`);
+    }
+  };
+  checkNoOverlap(DEFAULT_PORTRAIT_HUD_CONFIG, 390, 844);
+  checkNoOverlap(DEFAULT_PORTRAIT_HUD_CONFIG, 360, 640);
+  checkNoOverlap(DEFAULT_LANDSCAPE_HUD_CONFIG, 844, 390);
+  checkNoOverlap(DEFAULT_LANDSCAPE_HUD_CONFIG, 667, 375);
 });

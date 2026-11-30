@@ -495,12 +495,12 @@ io.on('connection', (socket) => {
     return { room, player };
   };
 
-  socket.on('room:create', ({ clientId, name, avatarId, will }, cb) => {
+  socket.on('room:create', ({ clientId, name, avatarId, will, savedSettings }, cb) => {
     let code = generateRoomCode();
     while (rooms.has(code)) code = generateRoomCode();
     const playerId = clientId || `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const player = createPlayer({ id: playerId, socketId: socket.id, name, avatarId, will });
-    const room = createRoom(player, code);
+    const room = createRoom(player, code, savedSettings);
     assignLobbyRingPositions(room.players);
     rooms.set(code, room);
     socketIndex.set(socket.id, { roomCode: code, playerId });
@@ -540,7 +540,9 @@ io.on('connection', (socket) => {
     });
     room.players.push(player);
     if (room.phase === PHASES.LOBBY) {
-      room.settings.roleCounts = getBalancedRoles(room.players.length);
+      if (!room.customRolesLocked) {
+        room.settings.roleCounts = getBalancedRoles(room.players.length);
+      }
       assignLobbyRingPositions(room.players);
     }
     socketIndex.set(socket.id, { roomCode: cleanCode, playerId });
@@ -560,6 +562,9 @@ io.on('connection', (socket) => {
   socket.on('room:updateSettings', (newSettings) => {
     const ctx = getCtx();
     if (!ctx || ctx.room.phase !== PHASES.LOBBY || ctx.room.hostId !== ctx.player.id) return;
+    if (newSettings.roleCounts) {
+      ctx.room.customRolesLocked = true;
+    }
     ctx.room.settings = {
       ...ctx.room.settings,
       ...newSettings,
@@ -571,6 +576,7 @@ io.on('connection', (socket) => {
   socket.on('room:balanceRoles', () => {
     const ctx = getCtx();
     if (!ctx || ctx.room.phase !== PHASES.LOBBY || ctx.room.hostId !== ctx.player.id) return;
+    ctx.room.customRolesLocked = false;
     ctx.room.settings.roleCounts = getBalancedRoles(ctx.room.players.length);
     broadcastRoom(ctx.room);
   });
@@ -581,7 +587,9 @@ io.on('connection', (socket) => {
     if (ctx.room.players.length >= 16) return;
     const bot = createBotPlayer(ctx.room.players, `bot_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`);
     ctx.room.players.push(bot);
-    ctx.room.settings.roleCounts = getBalancedRoles(ctx.room.players.length);
+    if (!ctx.room.customRolesLocked) {
+      ctx.room.settings.roleCounts = getBalancedRoles(ctx.room.players.length);
+    }
     assignLobbyRingPositions(ctx.room.players);
     broadcastRoom(ctx.room);
   });
@@ -591,7 +599,9 @@ io.on('connection', (socket) => {
     if (!ctx || ctx.room.phase !== PHASES.LOBBY || ctx.room.hostId !== ctx.player.id) return;
     if (targetId === ctx.player.id) return;
     ctx.room.players = ctx.room.players.filter((p) => p.id !== targetId);
-    ctx.room.settings.roleCounts = getBalancedRoles(ctx.room.players.length);
+    if (!ctx.room.customRolesLocked) {
+      ctx.room.settings.roleCounts = getBalancedRoles(ctx.room.players.length);
+    }
     assignLobbyRingPositions(ctx.room.players);
     broadcastRoom(ctx.room);
   });
@@ -625,7 +635,8 @@ io.on('connection', (socket) => {
     }
     assignLobbyRingPositions(ctx.room.players);
     ctx.room.positionResetSeq = (ctx.room.positionResetSeq || 0) + 1;
-    ctx.room.settings.roleCounts = getBalancedRoles(ctx.room.players.length);
+    // Keep previous match's roleCounts & settings intact!
+    ctx.room.customRolesLocked = true;
     broadcastRoom(ctx.room);
   });
 
@@ -701,6 +712,40 @@ io.on('connection', (socket) => {
     broadcastRoom(ctx.room);
   });
 
+  const tryExtendWolfNight = (room, player) => {
+    if (
+      !room ||
+      !player?.alive ||
+      !isWolfRole(player.role) ||
+      room.phase !== PHASES.NIGHT ||
+      room.nightStage !== 'EARLY' ||
+      room.nightActions?.wolfLocked ||
+      room.wolfExtensionUsedTonight
+    ) {
+      return false;
+    }
+    room.wolfExtensionUsedTonight = true;
+    const remaining = Math.max(1000, (room.phaseEndsAt || Date.now()) - Date.now());
+    setPhaseTimer(room, remaining + 15000, () => triggerNightLate(room));
+    // Private wolf-channel notice ONLY (never leaks to publicLogs!)
+    room.chat.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      channel: 'wolf',
+      senderId: 'system',
+      senderName: '🐺 Đêm Sói',
+      text: `⏳ ${player.name} đã cộng thêm +15 giây để bầy Sói bàn luận!`,
+      ts: Date.now(),
+    });
+    broadcastRoom(room);
+    return true;
+  };
+
+  socket.on('game:extendWolfNight', () => {
+    const ctx = getCtx();
+    if (!ctx) return;
+    tryExtendWolfNight(ctx.room, ctx.player);
+  });
+
   socket.on('game:verdictVote', ({ choice }) => {
     const ctx = getCtx();
     if (!ctx) return;
@@ -737,7 +782,7 @@ io.on('connection', (socket) => {
 
     if (room.phase === PHASES.LOBBY || room.phase === PHASES.GAME_OVER || player.isSpectator) {
       room.players = room.players.filter((p) => p.id !== player.id);
-      if (room.phase === PHASES.LOBBY) {
+      if (room.phase === PHASES.LOBBY && !room.customRolesLocked) {
         room.settings.roleCounts = getBalancedRoles(room.players.length);
       }
     } else {
@@ -790,8 +835,14 @@ io.on('connection', (socket) => {
       } else if (!player.alive || player.isSpectator) {
         allowedChannel = 'dead';
       } else if (room.phase === PHASES.NIGHT) {
-        if (isWolfRole(player.role)) allowedChannel = 'wolf';
-        else return; // Living non-wolves cannot chat during Night
+        if (isWolfRole(player.role)) {
+          allowedChannel = 'wolf';
+          const cmd = String(text).trim().toLowerCase();
+          if (cmd === '+15s' || cmd === '/15s' || cmd === '+15') {
+            tryExtendWolfNight(room, player);
+            return;
+          }
+        } else return; // Living non-wolves cannot chat during Night
       } else {
         allowedChannel = 'village';
       }

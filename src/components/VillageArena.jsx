@@ -9,7 +9,11 @@ import VirtualJoystick from './VirtualJoystick.jsx';
 import SettingsModal from './SettingsModal.jsx';
 import TouchHudEditorModal from './TouchHudEditorModal.jsx';
 import AmongUsVoteModal from './AmongUsVoteModal.jsx';
-import { loadTouchHudConfig, saveTouchHudConfig } from '../utils/touchHudConfig.js';
+import {
+  getHudOrientationKey,
+  loadTouchHudBundle,
+  saveTouchHudProfile,
+} from '../utils/touchHudConfig.js';
 import {
   ARENA_COLLIDERS,
   ARENA_WALKABLE_BOUNDS,
@@ -121,6 +125,7 @@ export default function VillageArena({
   onDayVote,
   onToggleSkip,
   onExtendDiscuss,
+  onExtendWolfNight,
   onVerdictVote,
   onInteract,
 }) {
@@ -149,7 +154,7 @@ export default function VillageArena({
   const [dismissedConvertDay, setDismissedConvertDay] = useState(null);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [touchEditorOpen, setTouchEditorOpen] = useState(false);
-  const [touchHudConfig, setTouchHudConfig] = useState(() => loadTouchHudConfig());
+  const [touchHudBundle, setTouchHudBundle] = useState(() => loadTouchHudBundle());
   const [voteModalOpen, setVoteModalOpen] = useState(false);
   const [lobbyError, setLobbyError] = useState('');
   const [controlsHintOpen, setControlsHintOpen] = useState(true);
@@ -205,6 +210,10 @@ export default function VillageArena({
   const priv = room.selfPrivate;
   const myRole = priv?.role;
   const isNight = room.phase === PHASES.NIGHT;
+  const hudOrientation = getHudOrientationKey(size.w, size.h);
+  const activeTouchHudConfig = touchHudBundle[hudOrientation];
+  const isPortraitScreen = hudOrientation === 'portrait';
+  const isCompactLandscape = hudOrientation === 'landscape' && size.h < 520;
   const secondsLeft = formatCountdown(room.phaseEndsAt, nowMs);
 
   // Tự động mở Bảng Vote khi còn <= 15s thảo luận cuối cùng (báo hiệu sắp hết giờ)
@@ -1157,46 +1166,45 @@ export default function VillageArena({
           SCREEN-SPACE HUD OVERLAYS
          ===================================================================== */}
 
-      {/* LOBBY COURTYARD TOP BAR */}
+      {/* LOBBY COURTYARD TOP BAR (Single compact row on Portrait & Landscape Mobile so nothing overlaps) */}
       {isLobbyCourtyard ? (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute top-2.5 inset-x-2.5 z-40 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
+          className="absolute top-2 inset-x-2 z-40 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none"
         >
-          <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
-            <div className="sc-timer-pill px-3 py-1.5 flex items-center gap-2 text-xs">
-              <span className="font-brand text-amber-300">🏡 SÂN CHỜ TỰ DO</span>
-              <span className="text-sky-300 font-black">#{room.code}</span>
-              <span className="text-slate-300 text-[11px]">({room.players.length}/16)</span>
-            </div>
+          <div className="pointer-events-auto flex items-center gap-1 flex-wrap">
             <button
               type="button"
               onClick={onCopyInvite}
-              className="ggd-btn bg-sky-400 text-black px-2.5 py-1.5 text-xs"
+              className="sc-timer-pill px-2.5 py-1 flex items-center gap-1.5 text-[11px] sm:text-xs cursor-pointer"
+              title="Bấm để sao chép link mời phòng"
             >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{copied ? 'Đã Copy!' : 'Mời Bạn'}</span>
+              <span className="font-brand text-amber-300 hidden md:inline">🏡 SÂN CHỜ</span>
+              <span className="text-sky-300 font-black">#{room.code}</span>
+              <span className="text-slate-300 text-[10.5px]">({room.players.length}/16)</span>
+              {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-sky-300" />}
             </button>
             {isHost && (
               <button
                 type="button"
                 onClick={onAddBot}
-                className="ggd-btn bg-indigo-500 text-white px-2.5 py-1.5 text-xs"
+                className="ggd-btn bg-indigo-500 text-white px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs"
               >
                 <Bot className="w-3.5 h-3.5" />
-                <span>+ Bot AI</span>
+                <span>+Bot</span>
               </button>
             )}
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+          <div className="pointer-events-auto flex items-center gap-1 flex-wrap">
             <button
               type="button"
               onClick={onOpenLobbySettings}
-              className="ggd-btn bg-[#faf3e6] text-[#262121] px-3 py-1.5 text-xs"
+              className="ggd-btn bg-[#faf3e6] text-[#262121] px-2 sm:px-3 py-1 text-[11px] sm:text-xs"
+              title="Cài Đặt Phòng & Vai Trò"
             >
               <Settings className="w-3.5 h-3.5" />
-              <span>Cài Đặt Phòng & Vai Trò</span>
+              <span className={isPortraitScreen || isCompactLandscape ? 'hidden sm:inline' : ''}>Vai Trò</span>
             </button>
             {isHost && (
               <button
@@ -1207,20 +1215,20 @@ export default function VillageArena({
                     if (!res?.ok) setLobbyError(res?.error || 'Không thể bắt đầu!');
                   });
                 }}
-                className="ggd-btn bg-emerald-400 text-black px-3.5 py-1.5 text-xs sm:text-sm"
+                className="ggd-btn bg-emerald-400 text-black px-2.5 sm:px-3.5 py-1 text-[11px] sm:text-sm font-black"
               >
-                <Play className="w-4 h-4" />
+                <Play className="w-3.5 h-3.5" />
                 <span>Bắt Đầu</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setPauseOpen(true)}
-              className="ggd-btn bg-[#1f2542]/95 px-2.5 py-1.5 text-xs text-amber-200"
+              className="ggd-btn bg-[#1f2542]/95 px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs text-amber-200"
               title="Cài đặt (Âm thanh, Điều khiển, Phòng)"
             >
               <Settings className="w-3.5 h-3.5" />
-              <span>Cài đặt</span>
+              <span className="hidden lg:inline">Cài đặt</span>
             </button>
           </div>
 
@@ -1418,10 +1426,16 @@ export default function VillageArena({
         </button>
       )}
 
-      {/* BOTTOM CENTER ACTION DOCK (lifted cleanly above corner Chat/Skip on narrow mobile screens) */}
+      {/* BOTTOM CENTER ACTION DOCK (compact & safely inset between Chat & Skip on Portrait & Landscape) */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="absolute bottom-14 sm:bottom-3 left-1/2 -translate-x-1/2 z-[105] flex flex-col items-center gap-1.5 max-w-[88vw] sm:max-w-[66vw]"
+        className={`absolute left-1/2 -translate-x-1/2 z-[105] flex flex-col items-center gap-1 ${
+          isPortraitScreen
+            ? 'bottom-2.5 max-w-[62vw]'
+            : isCompactLandscape
+              ? 'bottom-2 max-w-[54vw]'
+              : 'bottom-3 max-w-[66vw]'
+        }`}
       >
         {tagMenuOpen && activeTarget && (
           <div className="ggd-card p-1.5 flex flex-wrap justify-center gap-1">
@@ -1747,6 +1761,20 @@ export default function VillageArena({
                     );
                   })()}
 
+                  {!priv?.wolfExtensionUsedTonight && onExtendWolfNight && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sfx.play('click');
+                        onExtendWolfNight();
+                      }}
+                      className="ggd-btn bg-sky-400 text-black px-2.5 py-1.5 text-xs"
+                      title="Cộng thêm 15 giây cho bầy Sói bàn luận (1 lần/đêm)"
+                    >
+                      ⏳ +15s
+                    </button>
+                  )}
+
                   {!activeTarget && !priv?.wolfVotes?.[me?.id] && (
                     <span className="px-2.5 py-1 font-bold text-red-200">
                       🐺 Chạy tới gần nạn nhân & bấm CHỌN CẮN để cả bầy thống nhất (có thể đổi mục tiêu tùy ý)!
@@ -1852,14 +1880,15 @@ export default function VillageArena({
         </div>
       </div>
 
-      {/* MOBILE / MULTI-TOUCH VIRTUAL JOYSTICK + ROLE-ADAPTIVE ACTION CLUSTER */}
+      {/* MOBILE / MULTI-TOUCH VIRTUAL JOYSTICK + ROLE-ADAPTIVE ACTION CLUSTER (Auto Portrait/Landscape) */}
       {showTouchJoystick && !touchEditorOpen && (canMoveNow || actionSlots.primary || actionSlots.secondary) && (
         <VirtualJoystick
           enabled={true}
           showJoystick={canMoveNow}
           showJump={canMoveNow}
+          viewportSize={size}
           actionSlots={actionSlots}
-          hudConfig={touchHudConfig}
+          hudConfig={activeTouchHudConfig}
           onMove={controller.setJoystick}
           onJump={controller.triggerJump}
         />
@@ -1893,11 +1922,12 @@ export default function VillageArena({
         onClose={() => setPauseOpen(false)}
       />
 
-      {/* TOUCH CONTROLS DRAG-AND-DROP CUSTOMIZER MODAL */}
+      {/* TOUCH CONTROLS DRAG-AND-DROP CUSTOMIZER MODAL (Saves Portrait & Landscape independently) */}
       <TouchHudEditorModal
         open={touchEditorOpen}
-        config={touchHudConfig}
-        onSave={(cfg) => setTouchHudConfig(saveTouchHudConfig(cfg))}
+        orientation={hudOrientation}
+        config={activeTouchHudConfig}
+        onSave={(cfg) => setTouchHudBundle(saveTouchHudProfile(hudOrientation, cfg))}
         onClose={() => setTouchEditorOpen(false)}
       />
     </div>

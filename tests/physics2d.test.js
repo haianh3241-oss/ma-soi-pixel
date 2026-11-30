@@ -132,7 +132,7 @@ test('Touch HUD config normalizes bounds cleanly and mirrors left/right-handed l
   });
   assert.equal(norm.buttonScale, 1.35);
   assert.equal(norm.opacity, 0.35);
-  assert.equal(norm.positions.jump.xPct, 93);
+  assert.equal(norm.positions.jump.xPct, 92);
   assert.equal(norm.positions.jump.yPct, 18);
 
   const mirrored = mirrorTouchHudPositions(DEFAULT_TOUCH_HUD_CONFIG);
