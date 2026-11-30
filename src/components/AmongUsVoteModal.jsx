@@ -48,6 +48,13 @@ export default function AmongUsVoteModal({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl border-4 border-[#191413] bg-gradient-to-b from-[#3b2f2a] via-[#271f1c] to-[#1a1412] shadow-2xl overflow-hidden"
       >
+        {/* Urgent Final 15s Warning Banner */}
+        {room?.phase === 'DAY_DISCUSS' && secondsLeft > 0 && secondsLeft <= 15 && (
+          <div className="px-4 py-1.5 bg-gradient-to-r from-rose-700 via-red-600 to-rose-700 border-b border-rose-300/40 text-center text-xs sm:text-sm font-black text-white tracking-wide animate-pulse">
+            ⏰ CÒN {secondsLeft} GIÂY CUỐI CÙNG — HÃY CHỐT PHIẾU BẦU NGAY!
+          </div>
+        )}
+
         {/* Top Emergency Board Header */}
         <div className="px-4 py-2.5 bg-[#1b1513] border-b-2 border-[#120d0c] flex flex-wrap items-center justify-between gap-2">
           <div>

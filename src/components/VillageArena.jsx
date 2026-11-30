@@ -1,12 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Check, Copy, Pause, Play, Settings, SlidersHorizontal, Smartphone, Tag, Vote, X } from 'lucide-react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bot, Check, Copy, Play, Settings, Tag, Vote, X } from 'lucide-react';
 import { INTERACTIONS, PHASES, SUSPECT_TAGS } from '../../shared/constants.js';
 import { ASSET_PATHS } from '../../graphics-pack/themeConfig.js';
 import PixelVillager from './PixelVillager.jsx';
 import VillagerPuppetRig from './VillagerPuppetRig.jsx';
 import GallowsStage from './GallowsStage.jsx';
 import VirtualJoystick from './VirtualJoystick.jsx';
-import PauseMenuModal from './PauseMenuModal.jsx';
+import SettingsModal from './SettingsModal.jsx';
 import TouchHudEditorModal from './TouchHudEditorModal.jsx';
 import AmongUsVoteModal from './AmongUsVoteModal.jsx';
 import { loadTouchHudConfig, saveTouchHudConfig } from '../utils/touchHudConfig.js';
@@ -17,6 +17,7 @@ import {
   DEFAULT_MOVEMENT_CONFIG,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  computeViewportLayout,
 } from '../engine/movementConfig.js';
 import { usePlayerController } from '../hooks/usePlayerController.js';
 import { preloadRoomVillagers } from '../data/villagerMotion.js';
@@ -30,7 +31,7 @@ function formatClock(sec) {
   return `${mm}:${ss}`;
 }
 
-function CampfireCenter({ isNight }) {
+const CampfireCenter = memo(function CampfireCenter({ isNight }) {
   const [outMissing, setOutMissing] = useState(false);
 
   return (
@@ -64,6 +65,7 @@ function CampfireCenter({ isNight }) {
           src={ASSET_PATHS.campfireLit}
           alt="Đống lửa trại"
           draggable={false}
+          decoding="async"
           className={`w-28 h-28 object-contain ${isNight ? 'anim-fire' : ''}`}
           style={
             isNight
@@ -79,19 +81,21 @@ function CampfireCenter({ isNight }) {
           src={ASSET_PATHS.campfireOut}
           alt="Đống lửa tắt"
           draggable={false}
+          decoding="async"
           onError={() => setOutMissing(true)}
           className="w-28 h-28 object-contain"
         />
       )}
     </div>
   );
-}
+});
 
 export default function VillageArena({
   room,
   me,
   socket,
   nowMs,
+  voiceChat = null,
   speakingPeers = {},
   activeReactions = [],
   projectiles = [],
@@ -105,7 +109,6 @@ export default function VillageArena({
   onOpenLobbySettings,
   onAddBot,
   onStartGame,
-  onOpenAudioMixer,
   onLeaveRoom,
   onClearThrow,
   onSetSuspectTag,
@@ -160,6 +163,7 @@ export default function VillageArena({
   const seenProjectilesRef = useRef(new Set());
   const prevDefenseKeyRef = useRef(null);
   const prevSeerCountRef = useRef(0);
+  const autoOpenedVoteKeyRef = useRef(null);
 
   useEffect(() => {
     const touch = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
@@ -178,12 +182,10 @@ export default function VillageArena({
     const update = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
+        const vp = computeViewportLayout(rect.width, rect.height);
         setSize({ w: rect.width, h: rect.height });
-        const scale =
-          rect.width < 768
-            ? Math.max(0.64, (rect.height / WORLD_HEIGHT) * 0.85)
-            : Math.min(rect.width / WORLD_WIDTH, rect.height / WORLD_HEIGHT);
-        stageTransformRef.current.scale = scale;
+        stageTransformRef.current.scale = vp.scale;
+        stageTransformRef.current.topSafeWorldPad = vp.topSafeWorldPad;
         stageTransformRef.current.viewportW = rect.width;
         stageTransformRef.current.viewportH = rect.height;
         stageTransformRef.current.rectLeft = rect.left;
@@ -204,6 +206,19 @@ export default function VillageArena({
   const myRole = priv?.role;
   const isNight = room.phase === PHASES.NIGHT;
   const secondsLeft = formatCountdown(room.phaseEndsAt, nowMs);
+
+  // Tự động mở Bảng Vote khi còn <= 15s thảo luận cuối cùng (báo hiệu sắp hết giờ)
+  useEffect(() => {
+    if (room.phase !== PHASES.DAY_DISCUSS || !room.phaseEndsAt) return;
+    if (secondsLeft > 0 && secondsLeft <= 15) {
+      const key = `${room.dayCount}-${room.phaseEndsAt}`;
+      if (autoOpenedVoteKeyRef.current !== key) {
+        autoOpenedVoteKeyRef.current = key;
+        setVoteModalOpen(true);
+        sfx.play('drum');
+      }
+    }
+  }, [room.phase, room.dayCount, room.phaseEndsAt, secondsLeft]);
   const activePlayers = useMemo(() => room.players.filter((p) => !p.isSpectator), [room.players]);
   const alivePlayers = useMemo(() => activePlayers.filter((p) => p.alive), [activePlayers]);
   const isHost = room.hostId === me?.id;
@@ -522,28 +537,26 @@ export default function VillageArena({
       primarySlot = {
         icon: '🐺',
         label: pointerTarget ? 'CẮN' : 'TÌM MỒI',
-        title: 'Chạy tới Cắn mục tiêu đang trỏ (J)',
-        gradient: 'from-red-600 to-rose-800 text-white',
+        title: 'Đề xuất / Thống nhất Cắn mục tiêu đang trỏ (J)',
         disabled: !pointerTarget,
         onTrigger: () =>
           pointerTarget &&
           performOrWalkNightAction(pointerTarget, () => {
             sfx.play('bite');
-            onNightWolfVote(pointerTarget.id, false, true);
+            onNightWolfVote(pointerTarget.id, false, false);
           }),
       };
       if (myRole === 'cursed_wolf' && !priv?.cursedUsed) {
         secondarySlot = {
           icon: '🩸',
           label: 'NGUYỀN',
-          title: 'Nguyền hóa Sói mục tiêu đang trỏ (K)',
-          gradient: 'from-purple-500 to-fuchsia-800 text-white',
+          title: 'Đề xuất Nguyền hóa Sói mục tiêu đang trỏ (K)',
           disabled: !pointerTarget,
           onTrigger: () =>
             pointerTarget &&
             performOrWalkNightAction(pointerTarget, () => {
               sfx.play('curse');
-              onNightWolfVote(pointerTarget.id, true, true);
+              onNightWolfVote(pointerTarget.id, true, false);
             }),
         };
       }
@@ -930,27 +943,33 @@ export default function VillageArena({
           const voteCount = dayVoteTally[p.id] || 0;
           const tagId = suspectTags[p.id];
           const tagDef = tagId ? SUSPECT_TAGS.find((t) => t.id === tagId) : null;
-          const wolfTargeting =
-            isNight && isWolfRole(myRole) && Object.values(priv?.wolfVotes || {}).includes(p.id);
+          const wolfVotersOnP =
+            isNight && isWolfRole(myRole)
+              ? Object.entries(priv?.wolfVotes || {})
+                  .filter(([, tid]) => tid === p.id)
+                  .map(([wid]) => room.players.find((pl) => pl.id === wid)?.name || 'Sói')
+              : [];
+          const wolfTargeting = wolfVotersOnP.length > 0;
           const wolfCurseTarget = wolfTargeting && Boolean(priv?.curseActive);
           const cupidPicked = cupidPick.includes(p.id);
           const isPointerTarget = pointerTarget?.id === p.id;
-          const isSelected = activeTargetId === p.id || cupidPicked || isPointerTarget;
+          const isExplicitSelected = activeTargetId === p.id || cupidPicked;
+          const isSelected = isExplicitSelected || isPointerTarget;
           const targetable = isTargetableNow(p);
 
           const pointerColorClass = isHunterActive
-            ? 'text-red-400 border-red-400'
+            ? 'text-red-400'
             : isWolfTurn
-              ? 'text-rose-400 border-rose-400'
+              ? 'text-rose-400'
               : myRole === 'seer' && isMySoloNightTurn
-                ? 'text-indigo-300 border-indigo-400'
+                ? 'text-indigo-300'
                 : myRole === 'guard' && isMySoloNightTurn
-                  ? 'text-sky-300 border-sky-400'
+                  ? 'text-sky-300'
                   : myRole === 'witch' && isMySoloNightTurn
-                    ? 'text-purple-300 border-purple-400'
+                    ? 'text-purple-300'
                     : myRole === 'cupid' && isMySoloNightTurn
-                      ? 'text-pink-300 border-pink-400'
-                      : 'text-amber-300 border-amber-400';
+                      ? 'text-pink-300'
+                      : 'text-amber-300';
 
           const reactions = activeReactions.filter((r) => r.targetId === p.id);
           const bubble = chatBubbles[p.id];
@@ -981,36 +1000,38 @@ export default function VillageArena({
                 targetable || selectedThrow ? 'cursor-pointer' : ''
               }`}
             >
-              {/* Ground shadow stays anchored on bricks while body jumps/floats */}
+              {/* Ground shadow stays anchored on bricks while body jumps/floats (GPU radial gradient) */}
               <div
                 ref={bindActorDom(p.id, 'shadow')}
-                className={`pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full blur-[1px] ${
-                  wolfRoleSprite ? 'bg-red-800/65 shadow-[0_0_12px_rgba(239,68,68,0.8)]' : 'bg-black/50'
+                className={`pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full ${
+                  wolfRoleSprite ? 'shadow-ground-wolf' : 'shadow-ground-soft'
                 }`}
-                style={{ width: 58, height: 15 }}
+                style={{ width: 60, height: 16 }}
               />
 
-              {/* Proximity / Selection Target Pointer Ring & Floating ▼ Arrow (private to local player!) */}
+              {/* Clean Overhead Target Pointer ▼ ONLY (no ground circle!) */}
               {isPointerTarget && (
-                <>
-                  <div
-                    className={`pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 w-[74px] h-[24px] rounded-full border-2 border-dashed animate-pulse ${pointerColorClass}`}
-                  />
-                  <div
-                    className={`pointer-events-none anim-target-pointer absolute -top-7 left-1/2 z-[45] flex flex-col items-center ${pointerColorClass}`}
+                <div
+                  className={`pointer-events-none anim-target-pointer absolute -top-5 left-1/2 z-[45] flex items-center justify-center ${pointerColorClass}`}
+                >
+                  <svg
+                    width="18"
+                    height="14"
+                    viewBox="0 0 18 14"
+                    className="drop-shadow-[0_2px_1px_rgba(12,8,7,0.95)]"
                   >
-                    <span className="rounded-full bg-[#191413]/95 border border-current px-1.5 py-0.2 text-[9px] font-black shadow whitespace-nowrap">
-                      {isHunterActive
-                        ? '🎯 MỤC TIÊU'
-                        : isNight && isWolfTurn
-                          ? '🐺 CHỌN MỒI'
-                          : isNight && isMySoloNightTurn
-                            ? '✨ MỤC TIÊU'
-                            : 'CHỌN'}
-                    </span>
-                    <span className="text-base leading-none drop-shadow-[0_2px_0_#140f0e] -mt-0.5">▼</span>
-                  </div>
-                </>
+                    <path d="M9 13L1.5 1.5H16.5L9 13Z" fill="currentColor" stroke="#140f0e" strokeWidth="2" />
+                  </svg>
+                </div>
+              )}
+
+              {/* Wolf Pack Vote Consensus Tags (visible ONLY to fellow Wolves at Night) */}
+              {wolfTargeting && (
+                <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 z-[46] flex flex-wrap justify-center gap-0.5 max-w-[140px]">
+                  <span className="rounded-full bg-red-950/95 border border-rose-400 px-1.5 py-0.2 text-[9px] font-black text-rose-100 shadow whitespace-nowrap">
+                    {wolfCurseTarget ? '🩸' : '🐺'} {wolfVotersOnP.join(' + ')}
+                  </span>
+                </div>
               )}
 
               {bubble && (
@@ -1039,12 +1060,12 @@ export default function VillageArena({
                 ref={bindActorDom(p.id, 'body')}
                 style={{ transformOrigin: '50% 88%' }}
                 className={`relative rounded-full ${isSpeaking ? 'speaking-ring' : ''} ${
-                  isSelected
+                  isExplicitSelected && (isNight || isHunterActive)
                     ? isHunterActive
-                      ? 'ring-3 ring-red-500 shadow-[0_0_16px_rgba(239,68,68,0.9)]'
+                      ? 'ring-2 ring-red-500'
                       : wolfCurseTarget
-                        ? 'ring-3 ring-purple-400 shadow-[0_0_16px_rgba(192,132,252,0.9)]'
-                        : 'ring-3 ring-amber-400 shadow-[0_0_14px_rgba(251,191,36,0.85)]'
+                        ? 'ring-2 ring-purple-400'
+                        : 'ring-2 ring-amber-400'
                     : ''
                 }`}
               >
@@ -1177,31 +1198,12 @@ export default function VillageArena({
             )}
             <button
               type="button"
-              onClick={onOpenAudioMixer}
-              className="ggd-btn bg-[#1f2542]/95 p-1.5 text-amber-300"
-              title="Cài đặt âm thanh"
-            >
-              <SlidersHorizontal className="w-4 h-4" />
-            </button>
-            {showTouchJoystick && (
-              <button
-                type="button"
-                onClick={() => setTouchEditorOpen(true)}
-                className="ggd-btn bg-sky-500/90 px-2 py-1.5 text-xs text-black"
-                title="Chỉnh vị trí & cỡ nút cảm ứng"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Nút</span>
-              </button>
-            )}
-            <button
-              type="button"
               onClick={() => setPauseOpen(true)}
-              className="ggd-btn bg-[#1f2542]/95 px-2.5 py-1.5 text-xs text-white"
-              title="Menu Tạm Dừng (ESC)"
+              className="ggd-btn bg-[#1f2542]/95 px-2.5 py-1.5 text-xs text-amber-200"
+              title="Cài đặt (Âm thanh, Điều khiển, Phòng)"
             >
-              <Pause className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">ESC</span>
+              <Settings className="w-3.5 h-3.5" />
+              <span>Cài đặt</span>
             </button>
           </div>
 
@@ -1212,8 +1214,12 @@ export default function VillageArena({
           )}
         </div>
       ) : (
-        /* IN-GAME TOP-CENTER TIMER CAPSULE + VOTE MODAL TRIGGER (2nd row on mobile so corner buttons never collide) */
-        <div className="absolute top-13 sm:top-2.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[94vw]">
+        /* IN-GAME TOP-CENTER TIMER CAPSULE + VOTE MODAL TRIGGER (compact single row on landscape & clean below top buttons on portrait) */
+        <div
+          className={`absolute left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1 max-w-[94vw] ${
+            size.h < 520 ? 'top-1.5' : 'top-12 sm:top-2.5'
+          }`}
+        >
           <div className="flex items-center gap-1.5 sm:gap-2">
             <div className="sc-timer-pill px-3 sm:px-4 py-1 sm:py-1.5 flex items-center gap-2">
               <span className="text-lg leading-none">{isNight ? '🌙' : '☀️'}</span>
@@ -1252,30 +1258,17 @@ export default function VillageArena({
               </button>
             )}
 
-            {showTouchJoystick && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setTouchEditorOpen(true);
-                }}
-                className="ggd-btn bg-sky-500/95 p-2 text-black"
-                title="Chỉnh vị trí & cỡ nút cảm ứng"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-              </button>
-            )}
-
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 setPauseOpen(true);
               }}
-              className="ggd-btn bg-[#1f2542]/95 p-2 text-amber-200"
-              title="Cài đặt điều khiển (ESC)"
+              className="ggd-btn bg-[#1f2542]/95 px-2.5 py-1.5 text-xs text-amber-200"
+              title="Cài đặt (Âm thanh, Điều khiển, Phòng)"
             >
-              <Pause className="w-3.5 h-3.5" />
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Cài đặt</span>
             </button>
           </div>
 
@@ -1445,15 +1438,15 @@ export default function VillageArena({
         )}
 
         <div className="flex flex-wrap items-center justify-center gap-1.5">
-          {/* Quick Action Buttons on Desktop (Melee by Day, Role Skills by Night & Hunter) */}
+          {/* Quick Action Buttons on Desktop — Translucent Glass Tiles */}
           {!showTouchJoystick && (actionSlots.primary || actionSlots.secondary) && (
-            <div className="ggd-card p-1 hidden sm:flex items-center gap-1 text-xs">
+            <div className="hidden sm:flex items-center gap-1.5 text-xs">
               {actionSlots.primary && (
                 <button
                   type="button"
                   disabled={actionSlots.primary.disabled}
                   onClick={() => actionSlots.primary.onTrigger?.()}
-                  className={`ggd-btn bg-gradient-to-b ${actionSlots.primary.gradient} px-2.5 py-1 text-xs`}
+                  className="rounded-full bg-black/30 backdrop-blur-[2px] border border-white/30 text-white/95 hover:bg-white/15 active:scale-95 transition px-3 py-1.5 font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-45"
                   title={actionSlots.primary.title}
                 >
                   <span>{actionSlots.primary.icon}</span>
@@ -1465,7 +1458,7 @@ export default function VillageArena({
                   type="button"
                   disabled={actionSlots.secondary.disabled}
                   onClick={() => actionSlots.secondary.onTrigger?.()}
-                  className={`ggd-btn bg-gradient-to-b ${actionSlots.secondary.gradient} px-2.5 py-1 text-xs`}
+                  className="rounded-full bg-black/30 backdrop-blur-[2px] border border-white/30 text-white/95 hover:bg-white/15 active:scale-95 transition px-3 py-1.5 font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-45"
                   title={actionSlots.secondary.title}
                 >
                   <span>{actionSlots.secondary.icon}</span>
@@ -1649,41 +1642,58 @@ export default function VillageArena({
             <div className="ggd-card p-1.5 flex flex-wrap items-center justify-center gap-1.5 text-xs">
               {priv?.wolfLocked ? (
                 <span className="px-3 py-1 font-bold text-amber-200">
-                  {priv?.curseActive ? '🩸 Đã chốt Nguyền Hóa Sói!' : '🐺 Đã chốt mục tiêu cắn đêm nay!'}
+                  {priv?.curseActive ? '🩸 Bầy Sói đã thống nhất Nguyền Hóa Sói!' : '🐺 Bầy Sói đã thống nhất con mồi đêm nay!'}
                 </span>
-              ) : activeTarget && activeTarget.alive && !isWolfRole(activeTarget.role) ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      performOrWalkNightAction(activeTarget, () => {
-                        sfx.play('bite');
-                        onNightWolfVote(activeTarget.id, false, true);
-                      })
-                    }
-                    className="ggd-btn bg-[#b91c1c] text-white px-3 py-1.5 text-xs"
-                  >
-                    🐺 Chạy tới Cắn {activeTarget.name}
-                  </button>
-                  {myRole === 'cursed_wolf' && !priv?.cursedUsed && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        performOrWalkNightAction(activeTarget, () => {
-                          sfx.play('curse');
-                          onNightWolfVote(activeTarget.id, true, true);
-                        })
-                      }
-                      className="ggd-btn bg-purple-600 text-white px-3 py-1.5 text-xs ring-2 ring-red-400"
-                    >
-                      🩸 Chạy tới Nguyền {activeTarget.name}
-                    </button>
-                  )}
-                </>
               ) : (
-                <span className="px-2.5 py-1 font-bold text-red-200">
-                  🐺 Bạn đã hóa Sói! Chạy tới chỗ nạn nhân ngủ để {myRole === 'cursed_wolf' && !priv?.cursedUsed ? 'Cắn hoặc Nguyền' : 'Cắn Giết'}
-                </span>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {priv?.wolfConsensus && priv.wolfConsensus.aliveWolfIds.length >= 2 && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-black border ${
+                        priv.wolfConsensus.split
+                          ? 'bg-amber-950/90 border-amber-400 text-amber-200 animate-pulse'
+                          : 'bg-red-950/85 border-rose-400/70 text-rose-100'
+                      }`}
+                    >
+                      {priv.wolfConsensus.split
+                        ? '⚠️ 2 Sói đang chọn lệch người! Hãy bàn & chọn cùng 1 mục tiêu'
+                        : `🐺 Thống nhất bầy Sói (${priv.wolfConsensus.votedCount}/${priv.wolfConsensus.aliveWolfIds.length})`}
+                    </span>
+                  )}
+                  {activeTarget && activeTarget.alive && !isWolfRole(activeTarget.role) ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          performOrWalkNightAction(activeTarget, () => {
+                            sfx.play('bite');
+                            onNightWolfVote(activeTarget.id, false, false);
+                          })
+                        }
+                        className="ggd-btn bg-[#b91c1c] text-white px-3 py-1.5 text-xs"
+                      >
+                        🐺 {priv?.wolfVotes?.[me?.id] === activeTarget.id ? `Đang chọn ${activeTarget.name}` : `Chọn Cắn ${activeTarget.name}`}
+                      </button>
+                      {myRole === 'cursed_wolf' && !priv?.cursedUsed && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            performOrWalkNightAction(activeTarget, () => {
+                              sfx.play('curse');
+                              onNightWolfVote(activeTarget.id, true, false);
+                            })
+                          }
+                          className="ggd-btn bg-purple-600 text-white px-3 py-1.5 text-xs ring-2 ring-red-400"
+                        >
+                          🩸 Nguyền {activeTarget.name}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="px-2.5 py-1 font-bold text-red-200">
+                      🐺 Chạm hoặc chạy tới gần nạn nhân để cả bầy Sói cùng chọn 1 người!
+                    </span>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -1807,13 +1817,19 @@ export default function VillageArena({
         onClose={() => setVoteModalOpen(false)}
       />
 
-      {/* ESC PAUSE & CONTROLLER SETTINGS MODAL */}
-      <PauseMenuModal
+      {/* UNIFIED "CÀI ĐẶT" MODAL (Âm thanh, Điều khiển, Nút cảm ứng, Phòng) */}
+      <SettingsModal
         open={pauseOpen}
-        settings={controller.settings}
-        onChangeSettings={controller.setSettings}
+        room={room}
+        me={me}
+        voiceChat={voiceChat}
+        controlsSettings={controller.settings}
+        onChangeControlsSettings={controller.setSettings}
         onOpenTouchEditor={() => setTouchEditorOpen(true)}
-        onOpenAudioMixer={onOpenAudioMixer}
+        copied={copied}
+        onCopyInvite={onCopyInvite}
+        isLobbyCourtyard={isLobbyCourtyard}
+        onOpenLobbySettings={onOpenLobbySettings}
         onLeaveRoom={onLeaveRoom}
         onClose={() => setPauseOpen(false)}
       />

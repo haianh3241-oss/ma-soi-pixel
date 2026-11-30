@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { ASSET_PATHS } from '../../graphics-pack/themeConfig.js';
 import { GALLOWS_POS } from '../engine/movementConfig.js';
 import VillagerPuppetRig from './VillagerPuppetRig.jsx';
 
-export default function GallowsStage({ players = [], accusedId = null, phase = 'LOBBY' }) {
+function GallowsStage({ players = [], accusedId = null, phase = 'LOBBY' }) {
   // Players who died by hanging remain suspended on the gallows until GAME_OVER
   const hangedPlayers = players
     .filter((p) => !p.alive && p.deathInfo?.cause === 'lynch')
@@ -27,6 +27,7 @@ export default function GallowsStage({ players = [], accusedId = null, phase = '
         src={ASSET_PATHS.gallowsBack}
         alt="Giá Treo Cổ Sân Đình"
         draggable={false}
+        decoding="async"
         className="w-full h-full object-contain drop-shadow-[0_10px_14px_rgba(0,0,0,0.65)]"
       />
 
@@ -49,6 +50,7 @@ export default function GallowsStage({ players = [], accusedId = null, phase = '
               src={ASSET_PATHS.gallowsNoose}
               alt=""
               draggable={false}
+              decoding="async"
               className="w-10 h-14 object-contain -mb-5 relative z-20"
             />
             <div className="relative grayscale contrast-110 brightness-90">
@@ -70,3 +72,5 @@ export default function GallowsStage({ players = [], accusedId = null, phase = '
     </div>
   );
 }
+
+export default memo(GallowsStage);

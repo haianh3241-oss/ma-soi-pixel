@@ -366,6 +366,37 @@ export function enterNight(room) {
   });
 }
 
+export function getWolfConsensusState(room) {
+  const aliveWolves = getAlivePlayers(room).filter((p) => isWolfRole(p.role));
+  const aliveWolfIds = aliveWolves.map((w) => w.id);
+  if (aliveWolfIds.length === 0) {
+    return { aliveWolfIds: [], votedCount: 0, agreedTargetId: null, isUnanimous: true, split: false };
+  }
+
+  const votesMap = room.nightActions?.wolfVotes || {};
+  const validTargets = [];
+  for (const wid of aliveWolfIds) {
+    const tid = votesMap[wid];
+    if (!tid) continue;
+    const t = room.players.find((pl) => pl.id === tid && pl.alive && !isWolfRole(pl.role));
+    if (t) validTargets.push(tid);
+  }
+
+  const uniqueTargets = new Set(validTargets);
+  const allVoted = validTargets.length === aliveWolfIds.length;
+  const isUnanimous = allVoted && uniqueTargets.size === 1;
+  const agreedTargetId = isUnanimous ? validTargets[0] : null;
+  const split = validTargets.length >= 2 && uniqueTargets.size > 1;
+
+  return {
+    aliveWolfIds,
+    votedCount: validTargets.length,
+    agreedTargetId,
+    isUnanimous,
+    split,
+  };
+}
+
 export function checkEarlyNightComplete(room) {
   const alive = getAlivePlayers(room);
   const cupidNeeded =
@@ -379,20 +410,34 @@ export function checkEarlyNightComplete(room) {
     alive.some((p) => p.role === 'guard') &&
     !room.nightActions.guardSubmitted;
 
-  const aliveWolves = alive.filter((p) => isWolfRole(p.role));
+  const consensus = getWolfConsensusState(room);
   const wolvesDone =
-    aliveWolves.length === 0 ||
-    (aliveWolves.every((w) => room.nightActions.wolfVotes[w.id]) &&
-      (!aliveWolves.some((w) => w.role === 'cursed_wolf') || room.cursedUsed || room.nightActions.wolfLocked));
+    consensus.aliveWolfIds.length === 0 ||
+    Boolean(room.nightActions.wolfLocked) ||
+    consensus.isUnanimous;
 
   return !cupidNeeded && !guardNeeded && wolvesDone;
 }
 
 export function computeWolfTarget(room) {
-  const votes = Object.values(room.nightActions.wolfVotes).filter(Boolean);
-  if (votes.length === 0) return null;
+  const consensus = getWolfConsensusState(room);
+  if (consensus.aliveWolfIds.length === 0) return null;
+  if (consensus.isUnanimous && consensus.agreedTargetId) {
+    return consensus.agreedTargetId;
+  }
+
+  // Timeout fallback: if one target has strictly more votes (e.g. 2-1 or 1 voted while 1 AFK), bite that target.
+  // If wolves actively split 1-1 tie, no bite happens (bầy Sói không thống nhất được con mồi).
+  const votesMap = room.nightActions?.wolfVotes || {};
   const counts = {};
-  for (const v of votes) counts[v] = (counts[v] || 0) + 1;
+  for (const wid of consensus.aliveWolfIds) {
+    const tid = votesMap[wid];
+    if (!tid) continue;
+    const p = room.players.find((pl) => pl.id === tid && pl.alive && !isWolfRole(pl.role));
+    if (!p) continue;
+    counts[tid] = (counts[tid] || 0) + 1;
+  }
+
   let max = 0;
   let top = [];
   for (const [id, c] of Object.entries(counts)) {
@@ -403,9 +448,8 @@ export function computeWolfTarget(room) {
       top.push(id);
     }
   }
-  const chosen = top[Math.floor(Math.random() * top.length)];
-  const p = room.players.find((pl) => pl.id === chosen);
-  return p && p.alive ? chosen : null;
+  if (top.length !== 1 || max === 0) return null;
+  return top[0];
 }
 
 export function enterLateNight(room) {
@@ -419,6 +463,12 @@ export function enterLateNight(room) {
 
   const victimId = computeWolfTarget(room);
   na.lockedWolfVictim = victimId;
+  if (!victimId) {
+    const consensus = getWolfConsensusState(room);
+    if (consensus.split) {
+      room.secretLogs.push(`🐺 Đêm ${room.dayCount}: Bầy Sói không thống nhất được 1 mục tiêu trước khi hết giờ nên không cắn được ai!`);
+    }
+  }
 
   // Check if Guard blocked the wolf bite or Cursed Wolf turns them
   const guarded = victimId && victimId === na.guardTarget;
@@ -1076,6 +1126,7 @@ export function sanitizeRoomForPlayer(room, viewerId) {
         cursedUsed: viewer.role === 'cursed_wolf' ? room.cursedUsed : false,
         convertedOnDay: viewer.convertedOnDay || null,
         wolfVotes: viewerIsWolf && room.phase === PHASES.NIGHT ? room.nightActions.wolfVotes : {},
+        wolfConsensus: viewerIsWolf && room.phase === PHASES.NIGHT ? getWolfConsensusState(room) : null,
         curseActive: viewerIsWolf && room.phase === PHASES.NIGHT ? Boolean(room.nightActions.curseActive) : false,
         wolfLocked: viewerIsWolf && room.phase === PHASES.NIGHT ? Boolean(room.nightActions.wolfLocked) : false,
         canMove: canPlayerMoveNow(room, viewer),
@@ -1094,7 +1145,7 @@ export function sanitizeRoomForPlayer(room, viewerId) {
               (viewer.role === 'cupid' && room.nightActions.cupidTargets.length === 2) ||
               (viewer.role === 'seer' && room.nightActions.seerSubmitted) ||
               (viewer.role === 'witch' && room.nightActions.witchSubmitted) ||
-              (isWolfRole(viewer.role) && Boolean(room.nightActions.wolfVotes[viewerId]))
+              (isWolfRole(viewer.role) && Boolean(room.nightActions.wolfLocked))
             : false,
       }
     : null;
@@ -1133,7 +1184,7 @@ export function sanitizeRoomForPlayer(room, viewerId) {
     publicVerdictVotes,
     skipVotes: room.skipVotes || [],
     voteHistory: room.voteHistory,
-    publicLogs: room.publicLogs,
+    publicLogs: room.publicLogs.slice(-80),
     secretLogs: isGameOver ? room.secretLogs : [],
     winner: room.winner,
     autoAwards: isGameOver ? computeEndgameAwards(room) : {},

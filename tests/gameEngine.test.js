@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { PHASES } from '../shared/constants.js';
 import { decodeAdpcm, downsampleTo16k, encodeAdpcm } from '../src/audio/adpcm.js';
 import {
+  checkEarlyNightComplete,
   checkWinCondition,
   computeVoicePermissions,
+  computeWolfTarget,
   createPlayer,
   createRoom,
   enterLateNight,
   enterNight,
+  getWolfConsensusState,
   resolveNightToDawn,
   sanitizeRoomForPlayer,
   startGame,
@@ -383,4 +386,38 @@ test('Campfire sleep ring places up to 16 players cleanly around central Campfir
   const livingVoice = computeVoicePermissions(room, room.players[0]);
   assert.ok(livingVoice.hearablePeerIds.includes('p2'));
   assert.ok(livingVoice.audibleToPeerIds.includes('p2'));
+});
+
+test('2-Wolf night consensus requires both living wolves to agree on the SAME target before locking', () => {
+  const room = setup5PlayerRoom();
+  room.players[0].role = 'villager';
+  room.players[1].role = 'villager';
+  room.players[2].role = 'villager';
+  room.players[3].role = 'werewolf';
+  room.players[4].role = 'cursed_wolf';
+  room.dayCount = 1;
+  enterNight(room);
+
+  // Only Wolf 1 (p4) votes for p1 -> NOT unanimous, Early Night must stay open
+  room.nightActions.wolfVotes = { p4: 'p1' };
+  let cons = getWolfConsensusState(room);
+  assert.equal(cons.isUnanimous, false);
+  assert.equal(cons.votedCount, 1);
+  assert.equal(checkEarlyNightComplete(room), false);
+
+  // Wolf 2 (p5) disagrees and picks p2 -> SPLIT, still NOT unanimous & timeout returns null!
+  room.nightActions.wolfVotes = { p4: 'p1', p5: 'p2' };
+  cons = getWolfConsensusState(room);
+  assert.equal(cons.isUnanimous, false);
+  assert.equal(cons.split, true);
+  assert.equal(checkEarlyNightComplete(room), false);
+  assert.equal(computeWolfTarget(room), null);
+
+  // Wolf 2 switches to p1 -> UNANIMOUS! Both agreed on p1!
+  room.nightActions.wolfVotes = { p4: 'p1', p5: 'p1' };
+  cons = getWolfConsensusState(room);
+  assert.equal(cons.isUnanimous, true);
+  assert.equal(cons.agreedTargetId, 'p1');
+  assert.equal(checkEarlyNightComplete(room), true);
+  assert.equal(computeWolfTarget(room), 'p1');
 });

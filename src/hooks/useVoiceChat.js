@@ -28,6 +28,7 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
   const speakingUntilRef = useRef(new Map()); // playerId -> timestamp ms
 
   const voicePermsRef = useRef(voicePerms);
+  const hearableSetRef = useRef(new Set());
   const roomPhaseRef = useRef(room?.phase || 'LOBBY');
   const micEnabledRef = useRef(micEnabled);
   const peerVolumesRef = useRef(peerVolumes);
@@ -35,6 +36,9 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
   const prevChannelRef = useRef(voicePerms?.channel || 'muted');
   const agcGainRef = useRef(1.15);
   const vadHoldRef = useRef(0);
+  const normalizedBufRef = useRef(null);
+  const lastMicUiAtRef = useRef(0);
+  const lastMicUiValRef = useRef(0);
 
   voicePermsRef.current = voicePerms;
   roomPhaseRef.current = room?.phase || 'LOBBY';
@@ -82,6 +86,7 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
   // Enforce strict per-peer & master volume AND hearable gating immediately
   const syncPeerGains = useCallback(() => {
     const hearable = new Set(voicePermsRef.current?.hearablePeerIds || []);
+    hearableSetRef.current = hearable;
     if (masterGainRef.current && audioCtxRef.current) {
       masterGainRef.current.gain.setTargetAtTime(
         Math.max(0, Math.min(2, masterVolumeRef.current)),
@@ -197,7 +202,11 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
         agcGainRef.current = agcGainRef.current * (1 - rate) + desiredGain * rate;
 
         const gain = agcGainRef.current;
-        const normalized = new Float32Array(raw.length);
+        let normalized = normalizedBufRef.current;
+        if (!normalized || normalized.length !== raw.length) {
+          normalized = new Float32Array(raw.length);
+          normalizedBufRef.current = normalized;
+        }
         for (let i = 0; i < raw.length; i++) {
           let s = raw[i] * gain;
           // Soft-clip only peaks > 0.92 so natural loudness dynamics stay clean
@@ -207,8 +216,13 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
         }
 
         const visualLevel = Math.min(100, Math.round(Math.min(1, rms * gain * 3.4) * 100));
-        setLocalMicLevel(visualLevel);
-        speakingUntilRef.current.set(myId, Date.now() + 340);
+        const nowMs = Date.now();
+        if (nowMs - lastMicUiAtRef.current >= 150 && Math.abs(visualLevel - lastMicUiValRef.current) >= 6) {
+          lastMicUiAtRef.current = nowMs;
+          lastMicUiValRef.current = visualLevel;
+          setLocalMicLevel(visualLevel);
+        }
+        speakingUntilRef.current.set(myId, nowMs + 340);
 
         if (!perms?.audibleToPeerIds?.length) return;
         const pcm16k = downsampleTo16k(normalized, ctx.sampleRate);
@@ -251,8 +265,7 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
       if (!fromId || fromId === myId || !audio) return;
       if (pktPhase && roomPhaseRef.current && pktPhase !== roomPhaseRef.current) return;
       const perms = voicePermsRef.current;
-      const hearable = new Set(perms?.hearablePeerIds || []);
-      if (!hearable.has(fromId)) return;
+      if (!hearableSetRef.current.has(fromId)) return;
       // During Night, only accept exact same private channel (dead <-> dead or wolf <-> wolf)
       if (roomPhaseRef.current === 'NIGHT' && pktChannel && perms?.channel && pktChannel !== perms.channel) {
         return;

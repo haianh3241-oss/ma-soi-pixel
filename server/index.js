@@ -22,6 +22,7 @@ import {
   generateRoomCode,
   getActivePlayers,
   getAlivePlayers,
+  getWolfConsensusState,
   isWolfRole,
   resolveNightToDawn,
   restoreAllLivingToSleepOrigin,
@@ -31,7 +32,7 @@ import {
   tallyDayNomination,
   tallyVerdict,
 } from './gameEngine.js';
-import { createBotPlayer, scheduleBotActions, stepRoomBotsTick } from './botEngine.js';
+import { createBotPlayer, scheduleBotActions, stepRoomBotsTick, syncBotWolvesToHumanChoice } from './botEngine.js';
 import { DEFAULT_MOVEMENT_CONFIG } from '../src/engine/movementConfig.js';
 import { findMeleeTargetsInCone, resolveWorldCollisions } from '../src/engine/physics2d.js';
 
@@ -303,8 +304,9 @@ const botHandlers = {
     if (checkEarlyNightComplete(room)) triggerNightLate(room);
     else broadcastRoom(room);
   },
-  submitWolfVote(room, playerId, targetId, curseActive = false, lock = false) {
+  submitWolfVote(room, playerId, targetId, curseActive = false) {
     if (room.phase !== PHASES.NIGHT || room.nightStage !== 'EARLY') return;
+    if (room.nightActions.wolfLocked) return;
     const p = room.players.find((x) => x.id === playerId && x.alive && isWolfRole(x.role));
     if (!p) return;
     if (targetId) {
@@ -315,13 +317,19 @@ const botHandlers = {
     if (p.role === 'cursed_wolf' && !room.cursedUsed) {
       room.nightActions.curseActive = Boolean(curseActive);
     }
-    const aliveCursed = getAlivePlayers(room).some((w) => w.role === 'cursed_wolf' && !room.cursedUsed);
-    if (lock && (!aliveCursed || p.role === 'cursed_wolf')) {
+
+    const consensus = getWolfConsensusState(room);
+    if (consensus.isUnanimous && consensus.agreedTargetId) {
+      // Lock ONLY when 100% of living wolves have chosen the EXACT SAME target!
       room.nightActions.wolfLocked = true;
       for (const w of room.players) {
         if (w.alive && isWolfRole(w.role)) returnActorToSleepMat(w);
       }
+    } else if (!p.isBot && targetId) {
+      // Help human wolf reach consensus smoothly with any Bot wolf teammate
+      syncBotWolvesToHumanChoice(room, targetId, botHandlers);
     }
+
     if (checkEarlyNightComplete(room)) triggerNightLate(room);
     else broadcastRoom(room);
   },
@@ -927,7 +935,8 @@ io.on('connection', (socket) => {
       if (!audibleSet.has(target.id)) continue;
       const targetPerms = computeVoicePermissions(ctx.room, target);
       if (!targetPerms.hearablePeerIds.includes(ctx.player.id)) continue;
-      io.to(target.socketId).emit('voice:chunk', {
+      // Volatile emit avoids TCP head-of-line voice lag buildup on unstable mobile networks
+      io.to(target.socketId).volatile.emit('voice:chunk', {
         fromId: ctx.player.id,
         phase: ctx.room.phase,
         channel: perms.channel,
@@ -935,17 +944,6 @@ io.on('connection', (socket) => {
         level: typeof level === 'number' ? level : 1,
       });
     }
-  });
-
-  socket.on('webrtc:signal', ({ toPlayerId, signal }) => {
-    const ctx = getCtx();
-    if (!ctx) return;
-    const target = ctx.room.players.find((p) => p.id === toPlayerId && p.connected && p.socketId);
-    if (!target) return;
-    io.to(target.socketId).emit('webrtc:signal', {
-      fromPlayerId: ctx.player.id,
-      signal,
-    });
   });
 
   socket.on('disconnect', () => {
@@ -980,7 +978,14 @@ io.on('connection', (socket) => {
 const PORT = process.env.PORT || 3001;
 setInterval(() => {
   for (const room of rooms.values()) {
-    if (room.players.some((p) => p.isBot)) {
+    if (
+      room.phase !== PHASES.DAWN &&
+      room.phase !== PHASES.DAY_DEFENSE &&
+      room.phase !== PHASES.DAY_VERDICT &&
+      room.phase !== PHASES.GAME_OVER &&
+      room.players.some((p) => p.isBot) &&
+      room.players.some((p) => !p.isBot && p.connected)
+    ) {
       stepRoomBotsTick(room, io, 0.14);
     }
   }

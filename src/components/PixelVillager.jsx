@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { sfx } from '../audio/sfx.js';
 import { ASSET_PATHS } from '../../graphics-pack/themeConfig.js';
 import {
@@ -18,7 +18,7 @@ const PARTICLE_VECTORS = [
   { dx: '26px', dy: '18px', rot: '35deg' },
 ];
 
-export default function PixelVillager({
+function PixelVillager({
   avatarId = 'youth',
   alive = true,
   size = 82,
@@ -197,13 +197,13 @@ export default function PixelVillager({
       className={`relative flex items-end justify-center ${motionClass} ${enablePoke ? 'cursor-pointer' : ''}`}
       style={{ width: size, height: size, ...motionStyle }}
     >
-      {/* Ground oval shadow (skipped when VillageArena drives Z-separated shadow directly) */}
+      {/* Ground oval shadow (GPU radial gradient — zero blur filter pass) */}
       {!hideShadow && (
         <div
-          className={`pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 rounded-full blur-[1px] transition-all ${
-            isWolfEyes ? 'bg-red-700/65 shadow-[0_0_12px_rgba(239,68,68,0.85)]' : 'bg-black/45'
+          className={`pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 rounded-full ${
+            isWolfEyes ? 'shadow-ground-wolf' : 'shadow-ground-soft'
           }`}
-          style={{ width: size * 0.66, height: Math.max(6, size * 0.14) }}
+          style={{ width: size * 0.68, height: Math.max(6, size * 0.15) }}
         />
       )}
 
@@ -310,6 +310,7 @@ export default function PixelVillager({
             src={spriteSrc}
             alt={motion.name}
             draggable={false}
+            decoding="async"
             className="w-full h-full object-contain select-none"
           />
         </picture>
@@ -370,3 +371,5 @@ export default function PixelVillager({
     </div>
   );
 }
+
+export default memo(PixelVillager);

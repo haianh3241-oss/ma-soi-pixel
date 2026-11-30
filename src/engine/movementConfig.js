@@ -92,12 +92,42 @@ export function getRingSpawnPosition(index, total, radiusScale = 1) {
 }
 
 // Tính tọa độ xếp vòng cung dưới chân Giá Treo Cổ khi xử án (DAY_DEFENSE / DAY_VERDICT)
+// Thu gọn bề ngang để cả màn hình dọc (Portrait) lẫn ngang (Landscape) đều thấy trọn Bục Treo Cổ
 export function getTrialAudiencePosition(index, total) {
   const count = Math.max(1, total);
   const t = count === 1 ? 0.5 : index / (count - 1);
-  const angle = Math.PI * (0.15 + t * 0.7); // Hình vòng cung phía dưới Giá Treo Cổ
+  const angle = Math.PI * (0.14 + t * 0.72);
   return {
-    x: Math.round(GALLOWS_POS.x + Math.cos(angle) * 340),
-    y: Math.round(GALLOWS_POS.standY + 125 + Math.sin(angle) * 185),
+    x: Math.round(GALLOWS_POS.x + Math.cos(angle) * 235),
+    y: Math.round(GALLOWS_POS.standY + 115 + Math.sin(angle) * 145),
+  };
+}
+
+// Tính tỉ lệ Camera tối ưu cho 3 chế độ màn hình: Điện thoại Dọc, Điện thoại Ngang, Máy tính
+export function computeViewportLayout(viewportW, viewportH) {
+  const isPortraitMobile = viewportW < viewportH && viewportW < 768;
+  const isLandscapeMobile = viewportW >= viewportH && viewportH < 520;
+
+  let scale;
+  let topSafeWorldPad = 0;
+  if (isPortraitMobile) {
+    // Mở rộng tầm nhìn ngang (~660px) để luôn thấy rõ Đống Lửa & Bục Treo Cổ trên màn dọc
+    scale = Math.max(0.54, Math.min(0.66, viewportW / 660));
+    topSafeWorldPad = 64;
+  } else if (isLandscapeMobile) {
+    // Phóng vừa đẹp cho điện thoại xoay ngang (chiều cao thấp) + Camera trượt mượt theo trục Y
+    scale = Math.max(0.52, Math.min(0.70, (viewportH / WORLD_HEIGHT) * 1.24));
+    topSafeWorldPad = 46;
+  } else {
+    scale = Math.min(viewportW / WORLD_WIDTH, viewportH / WORLD_HEIGHT);
+    topSafeWorldPad = 0;
+  }
+
+  return {
+    scale,
+    topSafeWorldPad,
+    isPortraitMobile,
+    isLandscapeMobile,
+    isCompactMobile: isPortraitMobile || isLandscapeMobile,
   };
 }

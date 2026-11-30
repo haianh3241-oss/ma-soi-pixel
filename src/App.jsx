@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
-  SlidersHorizontal,
   Copy,
   Check,
   MessageSquare,
@@ -9,8 +8,8 @@ import {
   MicOff,
   Backpack,
   X,
-  LogOut,
   ClipboardList,
+  Settings,
 } from 'lucide-react';
 import { INTERACTIONS, PHASES, ROLES } from '../shared/constants.js';
 import LobbyScreen, { HomeScreen } from './components/LobbyScreen.jsx';
@@ -20,10 +19,11 @@ import ChatVoicePanel from './components/ChatVoicePanel.jsx';
 import GameOverModal from './components/GameOverModal.jsx';
 import AudioMixerModal from './components/AudioMixerModal.jsx';
 import RoleDeckModal from './components/RoleDeckModal.jsx';
-import ArtStudioPreview from './components/ArtStudioPreview.jsx';
 import RoleIcon from './components/RoleIcon.jsx';
 import { useVoiceChat } from './hooks/useVoiceChat.js';
 import { sfx } from './audio/sfx.js';
+
+const ArtStudioPreview = lazy(() => import('./components/ArtStudioPreview.jsx'));
 
 const SESSION_KEY = 'macho_active_session';
 
@@ -190,8 +190,12 @@ export default function App() {
     };
   }, [attemptRejoin]);
 
+  // 1 Hz integer-second tick (only re-renders when the displayed second actually changes!)
   useEffect(() => {
-    const iv = setInterval(() => setNowMs(Date.now()), 250);
+    const iv = setInterval(() => {
+      const nextSecMs = Math.floor(Date.now() / 1000) * 1000;
+      setNowMs((prev) => (prev === nextSecMs ? prev : nextSecMs));
+    }, 500);
     return () => clearInterval(iv);
   }, []);
 
@@ -327,15 +331,17 @@ export default function App() {
 
   if (artStudioMode) {
     return (
-      <ArtStudioPreview
-        onExit={() => {
-          setArtStudioMode(false);
-          const params = new URLSearchParams(window.location.search);
-          if (params.get('preview') === 'art') {
-            window.history.replaceState({}, '', window.location.pathname);
-          }
-        }}
-      />
+      <Suspense fallback={<div className="min-h-dvh flex items-center justify-center bg-[#140f0e] text-amber-200 font-bold">Đang tải Art Studio...</div>}>
+        <ArtStudioPreview
+          onExit={() => {
+            setArtStudioMode(false);
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('preview') === 'art') {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -373,10 +379,10 @@ export default function App() {
               type="button"
               onClick={() => setMixerOpen(true)}
               className="ggd-btn bg-[#332926] px-3 py-1.5 text-xs text-amber-100"
-              title="Điều chỉnh Nhạc nền, Hiệu ứng & Voice"
+              title="Cài đặt âm thanh"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-amber-300" />
-              <span>Âm thanh</span>
+              <Settings className="w-3.5 h-3.5 text-amber-300" />
+              <span>Cài đặt</span>
             </button>
           </header>
           <div className="flex-1 min-h-0 flex flex-col">
@@ -432,6 +438,7 @@ export default function App() {
             me={me}
             socket={socket}
             nowMs={nowMs}
+            voiceChat={voiceChat}
             speakingPeers={voiceChat.speakingPeers}
             activeReactions={activeReactions}
             projectiles={projectiles}
@@ -445,7 +452,6 @@ export default function App() {
             onOpenLobbySettings={() => setLobbyViewMode('settings')}
             onAddBot={() => socket?.emit('room:addBot')}
             onStartGame={(cb) => socket?.emit('room:startGame', {}, cb)}
-            onOpenAudioMixer={() => setMixerOpen(true)}
             onLeaveRoom={() => setLeaveConfirm(true)}
             onClearThrow={() => setSelectedThrow(null)}
             onSetSuspectTag={handleSetSuspectTag}
@@ -511,7 +517,7 @@ export default function App() {
             </div>
           )}
 
-          {/* TOP-RIGHT: Invite, Audio Mixer, Leave Room (In-game; Lobby Courtyard uses its own top bar) */}
+          {/* TOP-RIGHT: Quick Invite Code (Audio, Controls & Leave unified inside ⚙️ Cài đặt) */}
           {inGame && (
             <div className="absolute top-2 right-2 z-40 flex items-center gap-1.5">
               <button
@@ -522,22 +528,6 @@ export default function App() {
               >
                 {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 <span className="hidden sm:inline">#{room.code}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMixerOpen(true)}
-                className="ggd-btn bg-[#1f2542]/95 p-1.5 text-amber-300"
-                title="Cài đặt âm thanh (Nhạc nền / SFX / Voice)"
-              >
-                <SlidersHorizontal className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setLeaveConfirm(true)}
-                className="ggd-btn bg-rose-600/95 p-1.5 text-white"
-                title="Thoát phòng"
-              >
-                <LogOut className="w-4 h-4" />
               </button>
             </div>
           )}

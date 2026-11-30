@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_MOVEMENT_CONFIG, WORLD_HEIGHT, WORLD_WIDTH } from '../engine/movementConfig.js';
+import { DEFAULT_MOVEMENT_CONFIG, GALLOWS_POS, WORLD_HEIGHT, WORLD_WIDTH } from '../engine/movementConfig.js';
 import {
   DOWN_CODES,
   LEFT_CODES,
@@ -63,6 +63,8 @@ export function usePlayerController({
   const lookVecRef = useRef({ dx: 1, dy: 0 });
   const meleeCdRef = useRef({ punchUntil: 0, kickUntil: 0 });
   const animCacheRef = useRef(new Map());
+  const domWriteCacheRef = useRef(new Map()); // id -> { rootTf, zIdx, bodyTf, shadowTf, shadowOp }
+  const camWriteCacheRef = useRef('');
   const lastNetPacketRef = useRef({ x: -1, y: -1, z: -1, facing: 1, anim: '', at: 0 });
   const lastResetSeqRef = useRef(room?.positionResetSeq ?? 0);
   const returningToBedRef = useRef(null);
@@ -611,22 +613,50 @@ export function usePlayerController({
 
         const dom = actorNodeMapRef?.current?.get(id);
         if (dom?.root) {
-          dom.root.style.transform = `translate3d(${actor.x.toFixed(1)}px, ${actor.y.toFixed(1)}px, 0) translate(-50%, -88%)`;
-          dom.root.style.zIndex = String(Math.round(actor.y));
+          let cache = domWriteCacheRef.current.get(id);
+          if (!cache) {
+            cache = { rootTf: '', zIdx: '', bodyTf: '', shadowTf: '', shadowOp: '' };
+            domWriteCacheRef.current.set(id, cache);
+          }
+
+          const rx1 = actor.x.toFixed(1);
+          const ry1 = actor.y.toFixed(1);
+          const rootTf = `translate3d(${rx1}px, ${ry1}px, 0) translate(-50%, -88%)`;
+          if (cache.rootTf !== rootTf) {
+            cache.rootTf = rootTf;
+            dom.root.style.transform = rootTf;
+          }
+          const zIdx = String(Math.round(actor.y));
+          if (cache.zIdx !== zIdx) {
+            cache.zIdx = zIdx;
+            dom.root.style.zIndex = zIdx;
+          }
 
           if (dom.body) {
             const floatBob = !actor.alive ? 12 + Math.sin(now * 0.0045 + actor.x * 0.01) * 5 : 0;
             const isSleepPose = actor.anim === 'sleep';
             const liftY = isSleepPose ? 0 : -(actor.z + floatBob);
             const renderFacing = isSleepPose ? 1 : actor.facing;
-            dom.body.style.transform = `translate3d(0, ${liftY.toFixed(1)}px, 0) scaleX(${renderFacing})`;
+            const bodyTf = `translate3d(0, ${liftY.toFixed(1)}px, 0) scaleX(${renderFacing})`;
+            if (cache.bodyTf !== bodyTf) {
+              cache.bodyTf = bodyTf;
+              dom.body.style.transform = bodyTf;
+            }
           }
 
           if (dom.shadow) {
             const heightOffset = actor.z + (!actor.alive ? 16 : 0);
             const sScale = Math.max(0.45, 1 - heightOffset / 240);
-            dom.shadow.style.transform = `translate3d(-50%, 0, 0) scale(${sScale.toFixed(2)})`;
-            dom.shadow.style.opacity = actor.anim === 'sleep' ? '0.15' : !actor.alive ? '0.24' : '0.48';
+            const shadowTf = `translate3d(-50%, 0, 0) scale(${sScale.toFixed(2)})`;
+            const shadowOp = actor.anim === 'sleep' ? '0.15' : !actor.alive ? '0.24' : '0.48';
+            if (cache.shadowTf !== shadowTf) {
+              cache.shadowTf = shadowTf;
+              dom.shadow.style.transform = shadowTf;
+            }
+            if (cache.shadowOp !== shadowOp) {
+              cache.shadowOp = shadowOp;
+              dom.shadow.style.opacity = shadowOp;
+            }
           }
         }
 
@@ -643,23 +673,46 @@ export function usePlayerController({
         if (st.viewportW > 0 && st.viewportH > 0) {
           const visW = st.viewportW / st.scale;
           const visH = st.viewportH / st.scale;
+          const topPad = st.topSafeWorldPad || 0;
+          const isTrialPhase = room?.phase === 'DAY_DEFENSE' || room?.phase === 'DAY_VERDICT';
+          const hero = myId && actorsRef.current.has(myId) ? actorsRef.current.get(myId) : null;
+
+          // Focus focal point smoothly onto Gallows during Defense/Verdict so Portrait & Landscape never clip it!
+          const focusX = isTrialPhase
+            ? hero
+              ? GALLOWS_POS.x * 0.78 + hero.x * 0.22
+              : GALLOWS_POS.x
+            : hero
+              ? hero.x
+              : WORLD_WIDTH / 2;
+          const focusY = isTrialPhase
+            ? GALLOWS_POS.standY + 40
+            : hero
+              ? hero.y
+              : WORLD_HEIGHT / 2;
+
           if (visW >= WORLD_WIDTH) {
             st.camX = -(visW - WORLD_WIDTH) / 2;
-          } else if (myId && actorsRef.current.has(myId)) {
-            const hero = actorsRef.current.get(myId);
+          } else {
             const maxCamX = WORLD_WIDTH - visW;
-            const targetCamX = Math.max(0, Math.min(maxCamX, hero.x - visW / 2));
+            const targetCamX = Math.max(0, Math.min(maxCamX, focusX - visW / 2));
             st.camX += (targetCamX - st.camX) * (1 - Math.exp(-10 * dt));
           }
-          if (visH >= WORLD_HEIGHT) {
-            st.camY = -(visH - WORLD_HEIGHT) / 2;
-          } else if (myId && actorsRef.current.has(myId)) {
-            const hero = actorsRef.current.get(myId);
-            const maxCamY = WORLD_HEIGHT - visH;
-            const targetCamY = Math.max(0, Math.min(maxCamY, hero.y - visH / 2));
+
+          if (visH >= WORLD_HEIGHT + topPad) {
+            st.camY = -(visH - WORLD_HEIGHT) / 2 - topPad * 0.35;
+          } else {
+            const minCamY = -topPad;
+            const maxCamY = Math.max(minCamY, WORLD_HEIGHT - visH);
+            const targetCamY = Math.max(minCamY, Math.min(maxCamY, focusY - visH / 2));
             st.camY += (targetCamY - st.camY) * (1 - Math.exp(-10 * dt));
           }
-          cameraRef.current.style.transform = `scale(${st.scale}) translate3d(${-st.camX}px, ${-st.camY}px, 0)`;
+
+          const camTf = `scale(${st.scale.toFixed(4)}) translate3d(${(-st.camX).toFixed(1)}px, ${(-st.camY).toFixed(1)}px, 0)`;
+          if (camWriteCacheRef.current !== camTf) {
+            camWriteCacheRef.current = camTf;
+            cameraRef.current.style.transform = camTf;
+          }
         }
       }
 

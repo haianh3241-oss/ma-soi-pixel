@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_TOUCH_HUD_CONFIG } from '../utils/touchHudConfig.js';
 
-export default function VirtualJoystick({
+function VirtualJoystick({
   enabled = true,
   showJoystick = true,
   showJump = true,
@@ -237,7 +237,7 @@ export default function VirtualJoystick({
         </div>
       )}
 
-      {/* INDEPENDENTLY CUSTOMIZABLE ACTION BUTTONS (MULTI-TOUCH, z-[95] below modals & SKIP) */}
+      {/* INDEPENDENTLY CUSTOMIZABLE TRANSLUCENT GLASS ACTION BUTTONS (MULTI-TOUCH, z-[95]) */}
       <div className="pointer-events-none fixed inset-0 z-[95] select-none">
         {secondaryBtn && (
           <button
@@ -252,23 +252,21 @@ export default function VirtualJoystick({
               left: `${positions.kick.xPct}%`,
               top: `${positions.kick.yPct}%`,
               transform: `translate(-50%, -50%) scale(${scale})`,
-              opacity: secondaryBtn.disabled ? Math.max(0.35, opacity * 0.55) : opacity,
+              opacity: secondaryBtn.disabled ? Math.max(0.28, opacity * 0.45) : opacity,
             }}
-            className={`pointer-events-auto fixed w-14 h-14 rounded-full bg-gradient-to-b ${
-              secondaryBtn.gradient || 'from-orange-400 to-red-600 text-white'
-            } border-3 border-[#140f0e] shadow-lg flex flex-col items-center justify-center active:scale-90 transition-transform overflow-hidden touch-none ${
-              secondaryBtn.disabled ? 'grayscale opacity-65' : ''
+            className={`pointer-events-auto fixed w-14 h-14 rounded-full bg-black/28 backdrop-blur-[2px] border border-white/35 text-white/95 shadow-md flex flex-col items-center justify-center active:bg-white/20 active:scale-90 transition overflow-hidden touch-none ${
+              secondaryBtn.disabled ? 'opacity-50' : ''
             }`}
             title={secondaryBtn.title || secondaryBtn.label}
           >
             {secondaryBtn.cooldownPct > 0 && (
               <div
-                className="absolute inset-x-0 bottom-0 bg-black/65 pointer-events-none"
+                className="absolute inset-x-0 bottom-0 bg-black/55 pointer-events-none"
                 style={{ height: `${Math.round(secondaryBtn.cooldownPct * 100)}%` }}
               />
             )}
-            <span className="relative z-10 text-lg leading-none">{secondaryBtn.icon}</span>
-            <span className="relative z-10 text-[8.5px] font-black leading-none mt-0.5 px-0.5 truncate max-w-full">
+            <span className="relative z-10 text-lg leading-none drop-shadow">{secondaryBtn.icon}</span>
+            <span className="relative z-10 text-[8.5px] font-extrabold leading-none mt-0.5 px-0.5 truncate max-w-full tracking-tight drop-shadow">
               {secondaryBtn.label}
             </span>
           </button>
@@ -287,23 +285,21 @@ export default function VirtualJoystick({
               left: `${positions.punch.xPct}%`,
               top: `${positions.punch.yPct}%`,
               transform: `translate(-50%, -50%) scale(${scale})`,
-              opacity: primaryBtn.disabled ? Math.max(0.35, opacity * 0.55) : opacity,
+              opacity: primaryBtn.disabled ? Math.max(0.28, opacity * 0.45) : opacity,
             }}
-            className={`pointer-events-auto fixed w-14 h-14 rounded-full bg-gradient-to-b ${
-              primaryBtn.gradient || 'from-amber-300 to-amber-500 text-black'
-            } border-3 border-[#140f0e] shadow-lg flex flex-col items-center justify-center active:scale-90 transition-transform overflow-hidden touch-none ${
-              primaryBtn.disabled ? 'grayscale opacity-65' : ''
+            className={`pointer-events-auto fixed w-14 h-14 rounded-full bg-black/28 backdrop-blur-[2px] border border-white/35 text-white/95 shadow-md flex flex-col items-center justify-center active:bg-white/20 active:scale-90 transition overflow-hidden touch-none ${
+              primaryBtn.disabled ? 'opacity-50' : ''
             }`}
             title={primaryBtn.title || primaryBtn.label}
           >
             {primaryBtn.cooldownPct > 0 && (
               <div
-                className="absolute inset-x-0 bottom-0 bg-black/65 pointer-events-none"
+                className="absolute inset-x-0 bottom-0 bg-black/55 pointer-events-none"
                 style={{ height: `${Math.round(primaryBtn.cooldownPct * 100)}%` }}
               />
             )}
-            <span className="relative z-10 text-lg leading-none">{primaryBtn.icon}</span>
-            <span className="relative z-10 text-[8.5px] font-black leading-none mt-0.5 px-0.5 truncate max-w-full">
+            <span className="relative z-10 text-lg leading-none drop-shadow">{primaryBtn.icon}</span>
+            <span className="relative z-10 text-[8.5px] font-extrabold leading-none mt-0.5 px-0.5 truncate max-w-full tracking-tight drop-shadow">
               {primaryBtn.label}
             </span>
           </button>
@@ -323,14 +319,16 @@ export default function VirtualJoystick({
               transform: `translate(-50%, -50%) scale(${scale})`,
               opacity,
             }}
-            className="pointer-events-auto fixed w-16 h-16 rounded-full bg-gradient-to-b from-sky-400 to-blue-600 border-3 border-[#140f0e] shadow-xl flex flex-col items-center justify-center active:scale-90 transition-transform touch-none"
+            className="pointer-events-auto fixed w-16 h-16 rounded-full bg-black/28 backdrop-blur-[2px] border border-white/35 text-white/95 shadow-md flex flex-col items-center justify-center active:bg-white/20 active:scale-90 transition touch-none"
             title="Nhảy (Space)"
           >
-            <span className="text-xl leading-none">⬆️</span>
-            <span className="text-[10px] font-black text-white leading-none mt-0.5">NHẢY</span>
+            <span className="text-xl leading-none drop-shadow">⬆️</span>
+            <span className="text-[9.5px] font-extrabold leading-none mt-0.5 drop-shadow">NHẢY</span>
           </button>
         )}
       </div>
     </>
   );
 }
+
+export default memo(VirtualJoystick);

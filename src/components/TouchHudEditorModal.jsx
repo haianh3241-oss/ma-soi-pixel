@@ -7,10 +7,10 @@ import {
 } from '../utils/touchHudConfig.js';
 
 const DRAG_ITEMS = [
-  { id: 'joystick', label: 'Joystick', icon: '🕹️', sizePx: 96, color: 'border-sky-400 bg-sky-950/75 text-sky-100' },
-  { id: 'jump', label: 'NHẢY', icon: '⬆️', sizePx: 62, color: 'border-blue-300 bg-blue-600/85 text-white' },
-  { id: 'punch', label: 'ĐẤM', icon: '👊', sizePx: 54, color: 'border-amber-200 bg-amber-500/85 text-black' },
-  { id: 'kick', label: 'ĐÁ', icon: '🦵', sizePx: 54, color: 'border-orange-200 bg-red-600/85 text-white' },
+  { id: 'joystick', label: 'Joystick', icon: '🕹️', sizePx: 96, color: 'border-white/40 bg-black/35 text-white' },
+  { id: 'jump', label: 'NHẢY', icon: '⬆️', sizePx: 62, color: 'border-white/40 bg-black/35 text-white' },
+  { id: 'punch', label: 'ĐẤM', icon: '👊', sizePx: 54, color: 'border-white/40 bg-black/35 text-white' },
+  { id: 'kick', label: 'ĐÁ', icon: '🦵', sizePx: 54, color: 'border-white/40 bg-black/35 text-white' },
 ];
 
 export default function TouchHudEditorModal({ open, config, onSave, onClose }) {
