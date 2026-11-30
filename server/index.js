@@ -304,29 +304,42 @@ const botHandlers = {
     if (checkEarlyNightComplete(room)) triggerNightLate(room);
     else broadcastRoom(room);
   },
-  submitWolfVote(room, playerId, targetId, curseActive = false) {
+  submitWolfVote(room, playerId, targetId, curseActive = false, confirmLock = false) {
     if (room.phase !== PHASES.NIGHT || room.nightStage !== 'EARLY') return;
     if (room.nightActions.wolfLocked) return;
     const p = room.players.find((x) => x.id === playerId && x.alive && isWolfRole(x.role));
     if (!p) return;
+
+    const prevTarget = room.nightActions.wolfVotes[playerId] || null;
     if (targetId) {
       const t = room.players.find((x) => x.id === targetId && x.alive && !isWolfRole(x.role));
       if (!t) return;
       room.nightActions.wolfVotes[playerId] = targetId;
+      // Switching target resets previous lock confirmations so nobody gets locked onto a changed target!
+      if (prevTarget !== targetId) {
+        room.nightActions.wolfConfirmed = {};
+      }
     }
     if (p.role === 'cursed_wolf' && !room.cursedUsed) {
       room.nightActions.curseActive = Boolean(curseActive);
     }
 
-    const consensus = getWolfConsensusState(room);
-    if (consensus.isUnanimous && consensus.agreedTargetId) {
-      // Lock ONLY when 100% of living wolves have chosen the EXACT SAME target!
+    let consensus = getWolfConsensusState(room);
+
+    // Explicit Confirm Lock: ONLY allowed once 100% of living wolves have chosen the SAME target!
+    if (confirmLock && consensus.isUnanimous && consensus.agreedTargetId) {
+      if (!room.nightActions.wolfConfirmed) room.nightActions.wolfConfirmed = {};
+      room.nightActions.wolfConfirmed[playerId] = true;
+      consensus = getWolfConsensusState(room);
+    }
+
+    if (consensus.allConfirmed && consensus.agreedTargetId) {
       room.nightActions.wolfLocked = true;
       for (const w of room.players) {
         if (w.alive && isWolfRole(w.role)) returnActorToSleepMat(w);
       }
     } else if (!p.isBot && targetId) {
-      // Help human wolf reach consensus smoothly with any Bot wolf teammate
+      // Let Bot wolf teammates walk over and align their vote WITHOUT locking the human wolf!
       syncBotWolvesToHumanChoice(room, targetId, botHandlers);
     }
 

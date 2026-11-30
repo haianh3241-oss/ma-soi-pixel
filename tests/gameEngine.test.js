@@ -413,11 +413,24 @@ test('2-Wolf night consensus requires both living wolves to agree on the SAME ta
   assert.equal(checkEarlyNightComplete(room), false);
   assert.equal(computeWolfTarget(room), null);
 
-  // Wolf 2 switches to p1 -> UNANIMOUS! Both agreed on p1!
+  // Wolf 2 switches to p1 -> UNANIMOUS! Both agreed on p1, YET Early Night stays open until explicit confirm (wolfLocked)!
   room.nightActions.wolfVotes = { p4: 'p1', p5: 'p1' };
   cons = getWolfConsensusState(room);
   assert.equal(cons.isUnanimous, true);
   assert.equal(cons.agreedTargetId, 'p1');
+  assert.equal(cons.allConfirmed, false, 'Must NOT auto-lock before human wolves explicitly confirm!');
+  assert.equal(checkEarlyNightComplete(room), false, 'Must NOT end Early Night before wolfLocked is set!');
+  assert.equal(computeWolfTarget(room), 'p1', 'Timeout still bites agreed target if wolves forgot to click Chot');
+
+  // Even 1wolf confirming alone does not lock if 2 human wolves are alive!
+  room.nightActions.wolfConfirmed = { p4: true };
+  cons = getWolfConsensusState(room);
+  assert.equal(cons.allConfirmed, false);
+
+  // When BOTH human wolves confirm -> allConfirmed & wolfLocked completes Early Night!
+  room.nightActions.wolfConfirmed = { p4: true, p5: true };
+  cons = getWolfConsensusState(room);
+  assert.equal(cons.allConfirmed, true);
+  room.nightActions.wolfLocked = true;
   assert.equal(checkEarlyNightComplete(room), true);
-  assert.equal(computeWolfTarget(room), 'p1');
 });

@@ -390,7 +390,7 @@ export function scheduleBotActions(room, handlers) {
 
 /**
  * Khi người chơi Sói chọn hoặc đổi mục tiêu ban đêm, Sói Bot đồng đội sẽ chạy tới
- * và đồng thuận chọn cùng mục tiêu đó sau ~1.1s để hỗ trợ người chơi chốt mượt mà.
+ * và đồng thuận chọn cùng mục tiêu đó sau ~1.8s (KHÔNG tự khóa lượt để người chơi tự do đổi ý hoặc bấm Chốt).
  */
 export function syncBotWolvesToHumanChoice(room, targetId, handlers) {
   if (!room || room.phase !== PHASES.NIGHT || room.nightStage !== 'EARLY' || room.nightActions?.wolfLocked) return;
@@ -400,7 +400,7 @@ export function syncBotWolvesToHumanChoice(room, targetId, handlers) {
   for (const bot of botWolves) {
     if (room.nightActions.wolfVotes[bot.id] === targetId) continue;
     bot.botTarget = { x: target.sleepOrigin?.x ?? target.x, y: target.sleepOrigin?.y ?? target.y };
-    bot.botNextPickAt = Date.now() + 2000;
+    bot.botNextPickAt = Date.now() + 2500;
     const expectedDay = room.dayCount;
     setTimeout(() => {
       if (
@@ -409,9 +409,15 @@ export function syncBotWolvesToHumanChoice(room, targetId, handlers) {
         room.dayCount === expectedDay &&
         !room.nightActions?.wolfLocked
       ) {
+        // Re-check latest human vote in case human switched again while bot was walking
+        const latestHumanVote = Object.entries(room.nightActions.wolfVotes || {}).find(([wid]) => {
+          const w = room.players.find((pl) => pl.id === wid);
+          return w && !w.isBot && w.alive;
+        })?.[1];
+        const finalTargetId = latestHumanVote || targetId;
         const useCurse = bot.role === 'cursed_wolf' && !room.cursedUsed && Boolean(room.nightActions.curseActive);
-        handlers.submitWolfVote(room, bot.id, targetId, useCurse, false);
+        handlers.submitWolfVote(room, bot.id, finalTargetId, useCurse, false);
       }
-    }, 950 + Math.random() * 550);
+    }, 1700 + Math.random() * 600);
   }
 }

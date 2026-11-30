@@ -84,6 +84,7 @@ export function createEmptyNightActions() {
     guardTarget: null,
     guardSubmitted: false,
     wolfVotes: {}, // wolfId -> targetId
+    wolfConfirmed: {}, // wolfId -> boolean (explicit consensus lock)
     wolfLocked: false,
     curseActive: false,
     cursedResolvedVictim: null,
@@ -369,8 +370,18 @@ export function enterNight(room) {
 export function getWolfConsensusState(room) {
   const aliveWolves = getAlivePlayers(room).filter((p) => isWolfRole(p.role));
   const aliveWolfIds = aliveWolves.map((w) => w.id);
+  const humanWolfIds = aliveWolves.filter((w) => !w.isBot && w.connected).map((w) => w.id);
   if (aliveWolfIds.length === 0) {
-    return { aliveWolfIds: [], votedCount: 0, agreedTargetId: null, isUnanimous: true, split: false };
+    return {
+      aliveWolfIds: [],
+      humanWolfIds: [],
+      votedCount: 0,
+      agreedTargetId: null,
+      isUnanimous: true,
+      split: false,
+      confirmedIds: [],
+      allConfirmed: true,
+    };
   }
 
   const votesMap = room.nightActions?.wolfVotes || {};
@@ -388,12 +399,20 @@ export function getWolfConsensusState(room) {
   const agreedTargetId = isUnanimous ? validTargets[0] : null;
   const split = validTargets.length >= 2 && uniqueTargets.size > 1;
 
+  const confirmedMap = room.nightActions?.wolfConfirmed || {};
+  const confirmedIds = isUnanimous ? humanWolfIds.filter((id) => Boolean(confirmedMap[id])) : [];
+  const allConfirmed =
+    isUnanimous && (humanWolfIds.length === 0 ? true : confirmedIds.length === humanWolfIds.length);
+
   return {
     aliveWolfIds,
+    humanWolfIds,
     votedCount: validTargets.length,
     agreedTargetId,
     isUnanimous,
     split,
+    confirmedIds,
+    allConfirmed,
   };
 }
 
@@ -411,10 +430,9 @@ export function checkEarlyNightComplete(room) {
     !room.nightActions.guardSubmitted;
 
   const consensus = getWolfConsensusState(room);
+  // NEVER auto-end Early Night until wolves explicitly lock (`wolfLocked === true`)!
   const wolvesDone =
-    consensus.aliveWolfIds.length === 0 ||
-    Boolean(room.nightActions.wolfLocked) ||
-    consensus.isUnanimous;
+    consensus.aliveWolfIds.length === 0 || Boolean(room.nightActions.wolfLocked);
 
   return !cupidNeeded && !guardNeeded && wolvesDone;
 }

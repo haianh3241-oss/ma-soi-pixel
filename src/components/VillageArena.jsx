@@ -463,9 +463,6 @@ export default function VillageArena({
       }
 
       setSelectedTargetId(p.id);
-      if (isWolfTurn) {
-        onNightWolfVote(p.id, false, false);
-      }
       return;
     }
 
@@ -534,23 +531,43 @@ export default function VillageArena({
     };
   } else if (isNight && me?.alive) {
     if (isWolfTurn) {
+      const myPickedId = priv?.wolfVotes?.[me?.id] || null;
+      const wCons = priv?.wolfConsensus;
+      const pointingAtAgreed =
+        Boolean(wCons?.isUnanimous && pointerTarget && wCons.agreedTargetId === pointerTarget.id);
+      const iAlreadyConfirmed = Boolean(wCons?.confirmedIds?.includes(me?.id));
+
       primarySlot = {
-        icon: '🐺',
-        label: pointerTarget ? 'CẮN' : 'TÌM MỒI',
-        title: 'Đề xuất / Thống nhất Cắn mục tiêu đang trỏ (J)',
-        disabled: !pointerTarget,
+        icon: pointingAtAgreed ? '✅' : '🐺',
+        label: !pointerTarget
+          ? 'TÌM MỒI'
+          : pointingAtAgreed
+            ? iAlreadyConfirmed
+              ? 'ĐÃ CHỐT'
+              : 'CHỐT CẮN'
+            : myPickedId && myPickedId !== pointerTarget.id
+              ? 'ĐỔI MỒI'
+              : 'CHỌN CẮN',
+        title: pointingAtAgreed
+          ? 'Xác nhận chốt mục tiêu cả bầy đã thống nhất (J)'
+          : 'Chọn / Đổi mục tiêu cắn của bạn — không tự khóa (J)',
+        disabled: !pointerTarget || (pointingAtAgreed && iAlreadyConfirmed),
         onTrigger: () =>
           pointerTarget &&
           performOrWalkNightAction(pointerTarget, () => {
             sfx.play('bite');
-            onNightWolfVote(pointerTarget.id, false, false);
+            if (pointingAtAgreed) {
+              onNightWolfVote(pointerTarget.id, Boolean(priv?.curseActive), true);
+            } else {
+              onNightWolfVote(pointerTarget.id, false, false);
+            }
           }),
       };
       if (myRole === 'cursed_wolf' && !priv?.cursedUsed) {
         secondarySlot = {
           icon: '🩸',
           label: 'NGUYỀN',
-          title: 'Đề xuất Nguyền hóa Sói mục tiêu đang trỏ (K)',
+          title: 'Chọn Nguyền hóa Sói mục tiêu đang trỏ — không tự khóa (K)',
           disabled: !pointerTarget,
           onTrigger: () =>
             pointerTarget &&
@@ -1651,46 +1668,88 @@ export default function VillageArena({
                       className={`px-2 py-0.5 rounded-full text-[10.5px] font-black border ${
                         priv.wolfConsensus.split
                           ? 'bg-amber-950/90 border-amber-400 text-amber-200 animate-pulse'
-                          : 'bg-red-950/85 border-rose-400/70 text-rose-100'
+                          : priv.wolfConsensus.isUnanimous
+                            ? 'bg-emerald-950/90 border-emerald-400 text-emerald-200'
+                            : 'bg-red-950/85 border-rose-400/70 text-rose-100'
                       }`}
                     >
                       {priv.wolfConsensus.split
-                        ? '⚠️ 2 Sói đang chọn lệch người! Hãy bàn & chọn cùng 1 mục tiêu'
-                        : `🐺 Thống nhất bầy Sói (${priv.wolfConsensus.votedCount}/${priv.wolfConsensus.aliveWolfIds.length})`}
+                        ? '⚠️ 2 Sói đang chọn lệch người! Hãy bàn & chọn trùng 1 mục tiêu'
+                        : priv.wolfConsensus.isUnanimous
+                          ? `✅ Cả bầy đã chọn trùng (${priv.wolfConsensus.votedCount}/${priv.wolfConsensus.aliveWolfIds.length}) — Có thể đổi ý hoặc bấm CHỐT!`
+                          : `🐺 Đã chọn (${priv.wolfConsensus.votedCount}/${priv.wolfConsensus.aliveWolfIds.length}) — Chờ đồng đội Sói chọn trùng 1 người`}
                     </span>
                   )}
-                  {activeTarget && activeTarget.alive && !isWolfRole(activeTarget.role) ? (
+
+                  {activeTarget && activeTarget.alive && !isWolfRole(activeTarget.role) && (
                     <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          performOrWalkNightAction(activeTarget, () => {
-                            sfx.play('bite');
-                            onNightWolfVote(activeTarget.id, false, false);
-                          })
-                        }
-                        className="ggd-btn bg-[#b91c1c] text-white px-3 py-1.5 text-xs"
-                      >
-                        🐺 {priv?.wolfVotes?.[me?.id] === activeTarget.id ? `Đang chọn ${activeTarget.name}` : `Chọn Cắn ${activeTarget.name}`}
-                      </button>
-                      {myRole === 'cursed_wolf' && !priv?.cursedUsed && (
+                      {(priv?.wolfVotes?.[me?.id] !== activeTarget.id || Boolean(priv?.curseActive)) && (
                         <button
                           type="button"
                           onClick={() =>
                             performOrWalkNightAction(activeTarget, () => {
-                              sfx.play('curse');
-                              onNightWolfVote(activeTarget.id, true, false);
+                              sfx.play('bite');
+                              onNightWolfVote(activeTarget.id, false, false);
                             })
                           }
-                          className="ggd-btn bg-purple-600 text-white px-3 py-1.5 text-xs ring-2 ring-red-400"
+                          className="ggd-btn bg-[#b91c1c] text-white px-3 py-1.5 text-xs"
                         >
-                          🩸 Nguyền {activeTarget.name}
+                          🐺 {priv?.wolfVotes?.[me?.id] === activeTarget.id
+                            ? `Đổi về Cắn thường ${activeTarget.name}`
+                            : priv?.wolfVotes?.[me?.id]
+                              ? `Đổi sang ${activeTarget.name}`
+                              : `Chọn Cắn ${activeTarget.name}`}
                         </button>
                       )}
+                      {myRole === 'cursed_wolf' &&
+                        !priv?.cursedUsed &&
+                        (priv?.wolfVotes?.[me?.id] !== activeTarget.id || !priv?.curseActive) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              performOrWalkNightAction(activeTarget, () => {
+                                sfx.play('curse');
+                                onNightWolfVote(activeTarget.id, true, false);
+                              })
+                            }
+                            className="ggd-btn bg-purple-600 text-white px-3 py-1.5 text-xs ring-2 ring-red-400"
+                          >
+                            🩸 Chọn Nguyền {activeTarget.name}
+                          </button>
+                        )}
                     </>
-                  ) : (
+                  )}
+
+                  {priv?.wolfConsensus?.isUnanimous && priv.wolfConsensus.agreedTargetId && (() => {
+                    const agreedVictim = room.players.find((x) => x.id === priv.wolfConsensus.agreedTargetId);
+                    const iConfirmed = Boolean(priv.wolfConsensus.confirmedIds?.includes(me?.id));
+                    const humanCount = priv.wolfConsensus.humanWolfIds?.length || 1;
+                    const confCount = priv.wolfConsensus.confirmedIds?.length || 0;
+                    if (!agreedVictim) return null;
+                    return (
+                      <button
+                        type="button"
+                        disabled={iConfirmed}
+                        onClick={() => {
+                          sfx.play('bite');
+                          onNightWolfVote(agreedVictim.id, Boolean(priv?.curseActive), true);
+                        }}
+                        className={`ggd-btn px-3 py-1.5 text-xs ${
+                          iConfirmed
+                            ? 'bg-emerald-900/80 text-emerald-200 opacity-80'
+                            : 'bg-emerald-500 text-black animate-pulse'
+                        }`}
+                      >
+                        {iConfirmed
+                          ? `⏳ Đã chốt ${agreedVictim.name} (${confCount}/${humanCount}) — Chờ đồng đội bấm Chốt`
+                          : `✅ Chốt ${priv?.curseActive ? 'Nguyền' : 'Cắn'} ${agreedVictim.name}${humanCount > 1 ? ` (${confCount}/${humanCount})` : ''}`}
+                      </button>
+                    );
+                  })()}
+
+                  {!activeTarget && !priv?.wolfVotes?.[me?.id] && (
                     <span className="px-2.5 py-1 font-bold text-red-200">
-                      🐺 Chạm hoặc chạy tới gần nạn nhân để cả bầy Sói cùng chọn 1 người!
+                      🐺 Chạy tới gần nạn nhân & bấm CHỌN CẮN để cả bầy thống nhất (có thể đổi mục tiêu tùy ý)!
                     </span>
                   )}
                 </div>
