@@ -37,6 +37,9 @@ export function usePlayerController({
   onDustBurst,
   onSlashVfx,
   onTogglePause,
+  onNearestTargetChange,
+  onPrimaryAction,
+  onSecondaryAction,
 }) {
   const [settings, setSettings] = useState({
     speedMultiplier: 1.0,
@@ -64,6 +67,9 @@ export function usePlayerController({
   const lastResetSeqRef = useRef(room?.positionResetSeq ?? 0);
   const returningToBedRef = useRef(null);
   const prevCanMoveNightRef = useRef(false);
+  const lastNearestTargetRef = useRef(null);
+  const actionCallbacksRef = useRef({ onPrimaryAction, onSecondaryAction, onNearestTargetChange });
+  actionCallbacksRef.current = { onPrimaryAction, onSecondaryAction, onNearestTargetChange };
 
   const myId = me?.id || null;
   const phaseKey = `${room?.phase}-${room?.nightStage}-${room?.dayCount}`;
@@ -242,7 +248,7 @@ export function usePlayerController({
         sfx.play(isKick ? 'kick' : 'punch');
       }
 
-      const kbMult = settingsRef.current.knockbackMultiplier;
+      const kbMult = 1.0; // Fixed fair knockback across all players
       for (const hit of pkt.hits || []) {
         const victim = actorsRef.current.get(hit.targetId);
         if (!victim) continue;
@@ -384,10 +390,18 @@ export function usePlayerController({
         triggerJump();
       } else if ((code === 'KeyJ' || code === 'KeyF') && !e.repeat) {
         e.preventDefault();
-        triggerMelee('punch');
+        if (actionCallbacksRef.current.onPrimaryAction) {
+          actionCallbacksRef.current.onPrimaryAction();
+        } else {
+          triggerMelee('punch');
+        }
       } else if ((code === 'KeyK' || code === 'KeyE') && !e.repeat) {
         e.preventDefault();
-        triggerMelee('kick');
+        if (actionCallbacksRef.current.onSecondaryAction) {
+          actionCallbacksRef.current.onSecondaryAction();
+        } else {
+          triggerMelee('kick');
+        }
       }
     };
 
@@ -431,6 +445,7 @@ export function usePlayerController({
     let lastTs = performance.now();
     let lastCdUpdate = 0;
     let lastDustAt = 0;
+    let lastTargetScanAt = 0;
     const sendIntervalMs = 1000 / DEFAULT_MOVEMENT_CONFIG.networkSendHz;
 
     const frame = (now) => {
@@ -466,7 +481,7 @@ export function usePlayerController({
                 canMove: true,
                 isStunned: false,
                 ignoreObstacles: false,
-                speedOverride: cfg.walkSpeed * 1.15,
+                speedOverride: cfg.walkSpeed * cfg.runMultiplier,
               }
             );
             hero.x = retStep.x;
@@ -500,7 +515,7 @@ export function usePlayerController({
             }
           }
 
-          let speedMult = curSettings.speedMultiplier;
+          let speedMult = 1.0; // Fixed fair movement speed for everyone
           if (isWolfForm) speedMult *= cfg.nightWolfSpeedMultiplier;
           else if (isGhostForm) speedMult *= cfg.ghostSpeedMultiplier;
 
@@ -659,6 +674,31 @@ export function usePlayerController({
           });
         } else {
           setCooldowns((prev) => (prev.punchPct === 0 && prev.kickPct === 0 ? prev : { punchPct: 0, kickPct: 0 }));
+        }
+      }
+
+      // Auto-aim Target Pointer scan (~110ms cadence) when walking near other players
+      if (now - lastTargetScanAt > 110 && myId && actorsRef.current.has(myId)) {
+        lastTargetScanAt = now;
+        const hero = actorsRef.current.get(myId);
+        let bestId = null;
+        let bestScore = cfg.targetPointerRange;
+        for (const [id, actor] of actorsRef.current.entries()) {
+          if (id === myId || !actor.alive) continue;
+          const dx = actor.x - hero.x;
+          const dy = actor.y - hero.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > cfg.targetPointerRange) continue;
+          const facingMatch = dx * (hero.facing || 1) >= -16 ? 26 : 0;
+          const score = dist - facingMatch;
+          if (score < bestScore) {
+            bestScore = score;
+            bestId = id;
+          }
+        }
+        if (bestId !== lastNearestTargetRef.current) {
+          lastNearestTargetRef.current = bestId;
+          actionCallbacksRef.current.onNearestTargetChange?.(bestId);
         }
       }
 

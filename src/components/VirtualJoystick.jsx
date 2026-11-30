@@ -3,12 +3,12 @@ import { DEFAULT_TOUCH_HUD_CONFIG } from '../utils/touchHudConfig.js';
 
 export default function VirtualJoystick({
   enabled = true,
-  canMelee = true,
-  cooldowns = { punchPct: 0, kickPct: 0 },
+  showJoystick = true,
+  showJump = true,
+  actionSlots = null, // { primary: { icon, label, title, gradient, cooldownPct, disabled, onTrigger }, secondary: ... }
   hudConfig = DEFAULT_TOUCH_HUD_CONFIG,
   onMove,
   onJump,
-  onMelee,
 }) {
   const fixedStickRef = useRef(null);
   const activePointerRef = useRef(null);
@@ -37,7 +37,7 @@ export default function VirtualJoystick({
   }, [onMove]);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !showJoystick) {
       resetStick();
       return;
     }
@@ -54,7 +54,7 @@ export default function VirtualJoystick({
       window.removeEventListener('pointercancel', handleGlobalUp);
       window.removeEventListener('blur', resetStick);
     };
-  }, [enabled, resetStick]);
+  }, [enabled, showJoystick, resetStick]);
 
   if (!enabled) return null;
 
@@ -72,10 +72,8 @@ export default function VirtualJoystick({
     onMove?.(nx, ny, intensity);
   };
 
-  // Handle full left-half (or right-half if left-handed) floating joystick zone
   const handleZonePointerDown = (e) => {
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
-    // Allow tapping seats/players underneath only if it stays a tap (< 8px)
     e.stopPropagation();
     activePointerRef.current = e.pointerId;
     originRef.current = { x: e.clientX, y: e.clientY, moved: false };
@@ -107,7 +105,6 @@ export default function VirtualJoystick({
     const tapY = e.clientY;
     resetStick();
 
-    // Forward short tap to any actor seat underneath the transparent touch zone!
     if (wasTap && typeof document !== 'undefined') {
       const zoneEl = e.currentTarget;
       const prevPe = zoneEl.style.pointerEvents;
@@ -152,166 +149,187 @@ export default function VirtualJoystick({
     </div>
   );
 
+  const primaryBtn = actionSlots?.primary;
+  const secondaryBtn = actionSlots?.secondary;
+
   return (
     <>
       {/* LEFT (or RIGHT if leftHanded) VIRTUAL ANALOG JOYSTICK — kept at z-[32] below HUD bars (z-40..105) */}
-      <div className="pointer-events-none fixed inset-0 z-[32] select-none">
-        {isFloating ? (
-          <>
+      {showJoystick && (
+        <div className="pointer-events-none fixed inset-0 z-[32] select-none">
+          {isFloating ? (
+            <>
+              <div
+                onPointerDown={handleZonePointerDown}
+                onPointerMove={handleZonePointerMove}
+                onPointerUp={handleZonePointerUp}
+                onPointerCancel={(e) => {
+                  if (activePointerRef.current === e.pointerId) resetStick();
+                }}
+                onLostPointerCapture={(e) => {
+                  if (activePointerRef.current === e.pointerId) resetStick();
+                }}
+                className={`pointer-events-auto absolute top-24 bottom-16 w-[48vw] touch-none ${
+                  leftHanded ? 'right-0' : 'left-0'
+                }`}
+              />
+              {!stickUi.active ? (
+                renderJoystickVisual(
+                  {
+                    position: 'fixed',
+                    left: `${positions.joystick.xPct}%`,
+                    top: `${positions.joystick.yPct}%`,
+                    transform: `translate(-50%, -50%) scale(${scale})`,
+                  },
+                  Math.min(0.42, opacity * 0.48)
+                )
+              ) : (
+                renderJoystickVisual(
+                  {
+                    position: 'fixed',
+                    left: `${stickUi.originX}px`,
+                    top: `${stickUi.originY}px`,
+                    transform: `translate(-50%, -50%) scale(${scale})`,
+                  },
+                  opacity
+                )
+              )}
+            </>
+          ) : (
             <div
-              onPointerDown={handleZonePointerDown}
-              onPointerMove={handleZonePointerMove}
-              onPointerUp={handleZonePointerUp}
+              ref={fixedStickRef}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ox = rect.left + rect.width / 2;
+                const oy = rect.top + rect.height / 2;
+                activePointerRef.current = e.pointerId;
+                originRef.current = { x: ox, y: oy, moved: true };
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                updateVectorFromOrigin(e.clientX, e.clientY, ox, oy);
+              }}
+              onPointerMove={(e) => {
+                if (activePointerRef.current !== e.pointerId) return;
+                e.preventDefault();
+                updateVectorFromOrigin(e.clientX, e.clientY, originRef.current.x, originRef.current.y);
+              }}
+              onPointerUp={(e) => {
+                if (activePointerRef.current === e.pointerId) resetStick();
+              }}
               onPointerCancel={(e) => {
                 if (activePointerRef.current === e.pointerId) resetStick();
               }}
               onLostPointerCapture={(e) => {
                 if (activePointerRef.current === e.pointerId) resetStick();
               }}
-              className={`pointer-events-auto absolute top-24 bottom-16 w-[48vw] touch-none ${
-                leftHanded ? 'right-0' : 'left-0'
-              }`}
-            />
-            {!stickUi.active ? (
-              renderJoystickVisual(
-                {
-                  position: 'fixed',
-                  left: `${positions.joystick.xPct}%`,
-                  top: `${positions.joystick.yPct}%`,
-                  transform: `translate(-50%, -50%) scale(${scale})`,
-                },
-                Math.min(0.42, opacity * 0.48)
-              )
-            ) : (
-              renderJoystickVisual(
-                {
-                  position: 'fixed',
-                  left: `${stickUi.originX}px`,
-                  top: `${stickUi.originY}px`,
-                  transform: `translate(-50%, -50%) scale(${scale})`,
-                },
-                opacity
-              )
-            )}
-          </>
-        ) : (
-          <div
-            ref={fixedStickRef}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ox = rect.left + rect.width / 2;
-              const oy = rect.top + rect.height / 2;
-              activePointerRef.current = e.pointerId;
-              originRef.current = { x: ox, y: oy, moved: true };
-              e.currentTarget.setPointerCapture?.(e.pointerId);
-              updateVectorFromOrigin(e.clientX, e.clientY, ox, oy);
-            }}
-            onPointerMove={(e) => {
-              if (activePointerRef.current !== e.pointerId) return;
-              e.preventDefault();
-              updateVectorFromOrigin(e.clientX, e.clientY, originRef.current.x, originRef.current.y);
-            }}
-            onPointerUp={(e) => {
-              if (activePointerRef.current === e.pointerId) resetStick();
-            }}
-            onPointerCancel={(e) => {
-              if (activePointerRef.current === e.pointerId) resetStick();
-            }}
-            onLostPointerCapture={(e) => {
-              if (activePointerRef.current === e.pointerId) resetStick();
-            }}
-            style={{
-              left: `${positions.joystick.xPct}%`,
-              top: `${positions.joystick.yPct}%`,
-              transform: `translate(-50%, -50%) scale(${scale})`,
-              opacity,
-            }}
-            className="pointer-events-auto fixed touch-none"
-          >
-            {renderJoystickVisual({ position: 'relative' }, 1)}
-          </div>
-        )}
-      </div>
+              style={{
+                left: `${positions.joystick.xPct}%`,
+                top: `${positions.joystick.yPct}%`,
+                transform: `translate(-50%, -50%) scale(${scale})`,
+                opacity,
+              }}
+              className="pointer-events-auto fixed touch-none"
+            >
+              {renderJoystickVisual({ position: 'relative' }, 1)}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* INDEPENDENTLY CUSTOMIZABLE ACTION BUTTONS (MULTI-TOUCH, z-[95] below modals & SKIP) */}
       <div className="pointer-events-none fixed inset-0 z-[95] select-none">
-        {canMelee && (
-          <>
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onMelee?.('kick');
-              }}
-              style={{
-                left: `${positions.kick.xPct}%`,
-                top: `${positions.kick.yPct}%`,
-                transform: `translate(-50%, -50%) scale(${scale})`,
-                opacity,
-              }}
-              className="pointer-events-auto fixed w-13 h-13 rounded-full bg-gradient-to-b from-orange-400 to-red-600 border-3 border-[#140f0e] shadow-lg flex flex-col items-center justify-center active:scale-90 transition-transform overflow-hidden touch-none"
-              title="Đá văng (K)"
-            >
-              {cooldowns.kickPct > 0 && (
-                <div
-                  className="absolute inset-x-0 bottom-0 bg-black/65 pointer-events-none"
-                  style={{ height: `${Math.round(cooldowns.kickPct * 100)}%` }}
-                />
-              )}
-              <span className="relative z-10 text-lg leading-none">🦵</span>
-              <span className="relative z-10 text-[9px] font-black text-white leading-none">ĐÁ</span>
-            </button>
-
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onMelee?.('punch');
-              }}
-              style={{
-                left: `${positions.punch.xPct}%`,
-                top: `${positions.punch.yPct}%`,
-                transform: `translate(-50%, -50%) scale(${scale})`,
-                opacity,
-              }}
-              className="pointer-events-auto fixed w-13 h-13 rounded-full bg-gradient-to-b from-amber-300 to-amber-500 border-3 border-[#140f0e] shadow-lg flex flex-col items-center justify-center active:scale-90 transition-transform overflow-hidden touch-none"
-              title="Đấm móc (J)"
-            >
-              {cooldowns.punchPct > 0 && (
-                <div
-                  className="absolute inset-x-0 bottom-0 bg-black/65 pointer-events-none"
-                  style={{ height: `${Math.round(cooldowns.punchPct * 100)}%` }}
-                />
-              )}
-              <span className="relative z-10 text-lg leading-none">👊</span>
-              <span className="relative z-10 text-[9px] font-black text-black leading-none">ĐẤM</span>
-            </button>
-          </>
+        {secondaryBtn && (
+          <button
+            type="button"
+            disabled={secondaryBtn.disabled}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!secondaryBtn.disabled) secondaryBtn.onTrigger?.();
+            }}
+            style={{
+              left: `${positions.kick.xPct}%`,
+              top: `${positions.kick.yPct}%`,
+              transform: `translate(-50%, -50%) scale(${scale})`,
+              opacity: secondaryBtn.disabled ? Math.max(0.35, opacity * 0.55) : opacity,
+            }}
+            className={`pointer-events-auto fixed w-14 h-14 rounded-full bg-gradient-to-b ${
+              secondaryBtn.gradient || 'from-orange-400 to-red-600 text-white'
+            } border-3 border-[#140f0e] shadow-lg flex flex-col items-center justify-center active:scale-90 transition-transform overflow-hidden touch-none ${
+              secondaryBtn.disabled ? 'grayscale opacity-65' : ''
+            }`}
+            title={secondaryBtn.title || secondaryBtn.label}
+          >
+            {secondaryBtn.cooldownPct > 0 && (
+              <div
+                className="absolute inset-x-0 bottom-0 bg-black/65 pointer-events-none"
+                style={{ height: `${Math.round(secondaryBtn.cooldownPct * 100)}%` }}
+              />
+            )}
+            <span className="relative z-10 text-lg leading-none">{secondaryBtn.icon}</span>
+            <span className="relative z-10 text-[8.5px] font-black leading-none mt-0.5 px-0.5 truncate max-w-full">
+              {secondaryBtn.label}
+            </span>
+          </button>
         )}
 
-        <button
-          type="button"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onJump?.();
-          }}
-          style={{
-            left: `${positions.jump.xPct}%`,
-            top: `${positions.jump.yPct}%`,
-            transform: `translate(-50%, -50%) scale(${scale})`,
-            opacity,
-          }}
-          className="pointer-events-auto fixed w-16 h-16 rounded-full bg-gradient-to-b from-sky-400 to-blue-600 border-3 border-[#140f0e] shadow-xl flex flex-col items-center justify-center active:scale-90 transition-transform touch-none"
-          title="Nhảy (Space)"
-        >
-          <span className="text-xl leading-none">⬆️</span>
-          <span className="text-[10px] font-black text-white leading-none mt-0.5">NHẢY</span>
-        </button>
+        {primaryBtn && (
+          <button
+            type="button"
+            disabled={primaryBtn.disabled}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!primaryBtn.disabled) primaryBtn.onTrigger?.();
+            }}
+            style={{
+              left: `${positions.punch.xPct}%`,
+              top: `${positions.punch.yPct}%`,
+              transform: `translate(-50%, -50%) scale(${scale})`,
+              opacity: primaryBtn.disabled ? Math.max(0.35, opacity * 0.55) : opacity,
+            }}
+            className={`pointer-events-auto fixed w-14 h-14 rounded-full bg-gradient-to-b ${
+              primaryBtn.gradient || 'from-amber-300 to-amber-500 text-black'
+            } border-3 border-[#140f0e] shadow-lg flex flex-col items-center justify-center active:scale-90 transition-transform overflow-hidden touch-none ${
+              primaryBtn.disabled ? 'grayscale opacity-65' : ''
+            }`}
+            title={primaryBtn.title || primaryBtn.label}
+          >
+            {primaryBtn.cooldownPct > 0 && (
+              <div
+                className="absolute inset-x-0 bottom-0 bg-black/65 pointer-events-none"
+                style={{ height: `${Math.round(primaryBtn.cooldownPct * 100)}%` }}
+              />
+            )}
+            <span className="relative z-10 text-lg leading-none">{primaryBtn.icon}</span>
+            <span className="relative z-10 text-[8.5px] font-black leading-none mt-0.5 px-0.5 truncate max-w-full">
+              {primaryBtn.label}
+            </span>
+          </button>
+        )}
+
+        {showJump && (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onJump?.();
+            }}
+            style={{
+              left: `${positions.jump.xPct}%`,
+              top: `${positions.jump.yPct}%`,
+              transform: `translate(-50%, -50%) scale(${scale})`,
+              opacity,
+            }}
+            className="pointer-events-auto fixed w-16 h-16 rounded-full bg-gradient-to-b from-sky-400 to-blue-600 border-3 border-[#140f0e] shadow-xl flex flex-col items-center justify-center active:scale-90 transition-transform touch-none"
+            title="Nhảy (Space)"
+          >
+            <span className="text-xl leading-none">⬆️</span>
+            <span className="text-[10px] font-black text-white leading-none mt-0.5">NHẢY</span>
+          </button>
+        )}
       </div>
     </>
   );

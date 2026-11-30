@@ -20,8 +20,10 @@ export default function ChatVoicePanel({
   }, [room.chat?.length, tab]);
 
   const isGameOverOrLobby = room.phase === PHASES.LOBBY || room.phase === PHASES.GAME_OVER;
+  const isActiveHunter = room.phase === PHASES.HUNTER_SHOT && room.activeHunterId === me?.id;
   const canChat =
     isGameOverOrLobby ||
+    isActiveHunter ||
     !me?.alive ||
     me?.isSpectator ||
     room.phase !== PHASES.NIGHT ||
@@ -29,11 +31,13 @@ export default function ChatVoicePanel({
 
   const activeChannel = isGameOverOrLobby
     ? 'village'
-    : !me?.alive || me?.isSpectator
-      ? 'dead'
-      : room.phase === PHASES.NIGHT
-        ? 'wolf'
-        : 'village';
+    : isActiveHunter
+      ? 'village'
+      : !me?.alive || me?.isSpectator
+        ? 'dead'
+        : room.phase === PHASES.NIGHT
+          ? 'wolf'
+          : 'village';
 
   const channelLabel =
     activeChannel === 'wolf'

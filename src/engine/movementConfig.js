@@ -7,32 +7,33 @@ export const WORLD_WIDTH = 1600;
 export const WORLD_HEIGHT = 900;
 
 export const DEFAULT_MOVEMENT_CONFIG = {
-  // Tốc độ di chuyển cơ bản (đơn vị world/giây trong không gian chuẩn 1600x900)
-  walkSpeed: 235,
-  runMultiplier: 1.55,
-  nightWolfSpeedMultiplier: 1.24,
-  ghostSpeedMultiplier: 1.22,
+  // Tốc độ di chuyển cố định toàn phòng (công bằng tuyệt đối giữa PC & Mobile)
+  walkSpeed: 160,
+  runMultiplier: 1.32,
+  nightWolfSpeedMultiplier: 1.14,
+  ghostSpeedMultiplier: 1.14,
   joystickRunThreshold: 0.78, // Kéo > 78% bán kính Joystick sẽ tự chuyển sang Run
   joystickDeadzone: 0.12,
 
-  // Nhảy trục Z
-  jumpVelocity: 455,
-  gravity: 1380,
+  // Nhảy trục Z (nhịp nhảy vừa phải, đầm mắt)
+  jumpVelocity: 385,
+  gravity: 1120,
 
   // Đấm & Đá vật lý (Party Brawl — 0% ảnh hưởng máu hay kết quả Ma Sói)
   punchRange: 98,
-  punchForce: 390,
-  punchCooldownMs: 420,
-  punchDurationMs: 260,
+  punchForce: 320,
+  punchCooldownMs: 440,
+  punchDurationMs: 300,
 
   kickRange: 120,
-  kickForce: 660,
-  kickJumpVz: 275,
-  kickCooldownMs: 850,
-  kickDurationMs: 360,
+  kickForce: 540,
+  kickJumpVz: 240,
+  kickCooldownMs: 880,
+  kickDurationMs: 380,
   kickHitstunMs: 380,
 
   meleeAutoAimDeg: 125, // Góc quạt tự ngắm nhẹ về mục tiêu đứng gần trước mặt
+  targetPointerRange: 185, // Tầm hiện con trỏ chỉ mục tiêu khi đi quanh sân
   knockbackDrag: 8.5,
 
   // Va chạm mềm ở bàn chân (giữ đầu/mũ tạo chiều sâu 2.5D)

@@ -39,37 +39,15 @@ export default function PauseMenuModal({
           </button>
         </div>
 
-        {/* Movement Speed Slider */}
-        <div className="px-panel-dark p-3 flex flex-col gap-2 text-xs">
-          <div className="flex justify-between font-bold">
-            <span>🏃 Tốc độ Di chuyển</span>
-            <span className="text-amber-300">
-              {settings.speedMultiplier.toFixed(2)}x ({actualWalkSpeed} / {actualRunSpeed} u/s)
-            </span>
+        {/* Fixed Speed Info (Locked Fair for All Players) */}
+        <div className="px-panel-dark p-3 flex items-center justify-between gap-2 text-xs">
+          <div className="flex flex-col">
+            <span className="font-bold text-slate-100">⚖️ Tốc độ di chuyển chuẩn công bằng</span>
+            <span className="text-[10.5px] text-slate-400">Đã khóa cố định cho mọi người chơi (không chỉnh riêng)</span>
           </div>
-          <input
-            type="range"
-            min="0.6"
-            max="2.0"
-            step="0.05"
-            value={settings.speedMultiplier}
-            onChange={(e) => onChangeSettings({ ...settings, speedMultiplier: Number(e.target.value) })}
-            className="w-full accent-amber-400 cursor-pointer"
-          />
-
-          <div className="flex justify-between font-bold mt-1">
-            <span>💥 Lực Đấm / Đá văng</span>
-            <span className="text-orange-300">{settings.knockbackMultiplier.toFixed(2)}x</span>
-          </div>
-          <input
-            type="range"
-            min="0.5"
-            max="2.0"
-            step="0.1"
-            value={settings.knockbackMultiplier}
-            onChange={(e) => onChangeSettings({ ...settings, knockbackMultiplier: Number(e.target.value) })}
-            className="w-full accent-orange-400 cursor-pointer"
-          />
+          <span className="rounded-lg bg-amber-500/15 border border-amber-400/50 px-2 py-1 font-black text-amber-300 shrink-0">
+            {actualWalkSpeed} / {actualRunSpeed} u/s
+          </span>
         </div>
 
         {/* Toggles */}
@@ -129,8 +107,8 @@ export default function PauseMenuModal({
             <div><b className="text-amber-200">W A S D / Mũi tên</b>: Chạy 8 hướng</div>
             <div><b className="text-amber-200">Giữ Shift</b>: Chạy nhanh tung bụi</div>
             <div><b className="text-amber-200">Space</b>: Nhảy lên không</div>
-            <div><b className="text-amber-200">J / F</b>: Đấm đẩy lùi</div>
-            <div><b className="text-amber-200">K / E</b>: Đá hất văng choáng</div>
+            <div><b className="text-amber-200">J / F</b>: Đấm / Chiêu Role 1</div>
+            <div><b className="text-amber-200">K / E</b>: Đá / Chiêu Role 2</div>
             <div><b className="text-amber-200">Chuột / ESC</b>: Ngắm / Tạm dừng</div>
           </div>
         </div>

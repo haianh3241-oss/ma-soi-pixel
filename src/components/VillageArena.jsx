@@ -150,6 +150,8 @@ export default function VillageArena({
   const [voteModalOpen, setVoteModalOpen] = useState(false);
   const [lobbyError, setLobbyError] = useState('');
   const [controlsHintOpen, setControlsHintOpen] = useState(true);
+  const [nearestTargetId, setNearestTargetId] = useState(null);
+  const actionHandlersRef = useRef({ primary: null, secondary: null });
 
   const [actorAnims, setActorAnims] = useState({}); // id -> { anim, wolf }
   const [dustPuffs, setDustPuffs] = useState([]);
@@ -253,6 +255,9 @@ export default function VillageArena({
     onDustBurst: handleDustBurst,
     onSlashVfx: handleSlashVfx,
     onTogglePause: useCallback(() => setPauseOpen((o) => !o), []),
+    onNearestTargetChange: setNearestTargetId,
+    onPrimaryAction: useCallback(() => actionHandlersRef.current.primary?.(), []),
+    onSecondaryAction: useCallback(() => actionHandlersRef.current.secondary?.(), []),
   });
 
   useEffect(() => {
@@ -410,7 +415,7 @@ export default function VillageArena({
     }
     if (isNight && room.nightStage === 'LATE') {
       if (myRole === 'seer' && !priv?.villagePowersLost && !priv?.myNightDone) return p.id !== me.id;
-      if (myRole === 'witch' && witchMode === 'poison' && !priv?.villagePowersLost && !priv?.myNightDone) return true;
+      if (myRole === 'witch' && !priv?.villagePowersLost && !priv?.myNightDone && priv?.witchPoisonLeft) return true;
     }
     return false;
   };
@@ -482,6 +487,201 @@ export default function VillageArena({
   const myWolfTargetId = priv?.wolfVotes?.[me?.id] || selectedTargetId;
   const activeTargetId = isWolfTurn ? myWolfTargetId : selectedTargetId;
   const activeTarget = activeTargetId ? room.players.find((p) => p.id === activeTargetId) : null;
+  const activeHunter = room.activeHunterId ? room.players.find((p) => p.id === room.activeHunterId) : null;
+
+  // Target Pointer (selectedTargetId > proximity nearestTargetId while moving around)
+  const rawPointerId = isWolfTurn
+    ? selectedTargetId || priv?.wolfVotes?.[me?.id] || nearestTargetId
+    : selectedTargetId || nearestTargetId;
+  const pointerCandidate =
+    rawPointerId && rawPointerId !== me?.id ? room.players.find((p) => p.id === rawPointerId) : null;
+  const pointerTarget =
+    pointerCandidate && pointerCandidate.alive && (!isNight || !me?.alive || isTargetableNow(pointerCandidate))
+      ? pointerCandidate
+      : null;
+
+  // Dynamic Primary (J) & Secondary (K) Action Buttons — melee by day, role skills by night & Hunter shot
+  let primarySlot = null;
+  let secondarySlot = null;
+
+  if (isHunterActive) {
+    primarySlot = {
+      icon: '🔫',
+      label: pointerTarget ? `BẮN ${pointerTarget.name.slice(0, 7)}` : 'NGẮM BẮN',
+      title: 'Bắn kéo theo mục tiêu đang chỉ (J)',
+      gradient: 'from-red-500 to-rose-700 text-white',
+      disabled: !pointerTarget,
+      onTrigger: () => {
+        if (!pointerTarget) return;
+        sfx.play('gunshot');
+        onHunterShot(pointerTarget.id);
+      },
+    };
+  } else if (isNight && me?.alive) {
+    if (isWolfTurn) {
+      primarySlot = {
+        icon: '🐺',
+        label: pointerTarget ? 'CẮN' : 'TÌM MỒI',
+        title: 'Chạy tới Cắn mục tiêu đang trỏ (J)',
+        gradient: 'from-red-600 to-rose-800 text-white',
+        disabled: !pointerTarget,
+        onTrigger: () =>
+          pointerTarget &&
+          performOrWalkNightAction(pointerTarget, () => {
+            sfx.play('bite');
+            onNightWolfVote(pointerTarget.id, false, true);
+          }),
+      };
+      if (myRole === 'cursed_wolf' && !priv?.cursedUsed) {
+        secondarySlot = {
+          icon: '🩸',
+          label: 'NGUYỀN',
+          title: 'Nguyền hóa Sói mục tiêu đang trỏ (K)',
+          gradient: 'from-purple-500 to-fuchsia-800 text-white',
+          disabled: !pointerTarget,
+          onTrigger: () =>
+            pointerTarget &&
+            performOrWalkNightAction(pointerTarget, () => {
+              sfx.play('curse');
+              onNightWolfVote(pointerTarget.id, true, true);
+            }),
+        };
+      }
+    } else if (isMySoloNightTurn) {
+      if (myRole === 'seer') {
+        primarySlot = {
+          icon: '🔮',
+          label: pointerTarget ? 'SOI' : 'CHỌN SOI',
+          title: 'Soi phe của người đang trỏ (J)',
+          gradient: 'from-indigo-400 to-indigo-700 text-white',
+          disabled: !pointerTarget,
+          onTrigger: () =>
+            pointerTarget &&
+            performOrWalkNightAction(pointerTarget, () => {
+              sfx.play('chime');
+              onNightSeer(pointerTarget.id);
+            }),
+        };
+      } else if (myRole === 'guard') {
+        primarySlot = {
+          icon: '🛡️',
+          label: pointerTarget ? 'BẢO VỆ' : 'CHỌN B.VỆ',
+          title: 'Bảo vệ người đang trỏ (J)',
+          gradient: 'from-sky-400 to-blue-600 text-white',
+          disabled: !pointerTarget || pointerTarget.id === priv?.lastGuardedId,
+          onTrigger: () =>
+            pointerTarget &&
+            pointerTarget.id !== priv?.lastGuardedId &&
+            performOrWalkNightAction(pointerTarget, () => {
+              sfx.play('pop');
+              onNightGuard(pointerTarget.id);
+            }),
+        };
+        if (me.id !== priv?.lastGuardedId) {
+          secondarySlot = {
+            icon: '🛡️',
+            label: 'TỰ VỆ',
+            title: 'Tự bảo vệ bản thân đêm nay (K)',
+            gradient: 'from-cyan-400 to-teal-600 text-black',
+            disabled: false,
+            onTrigger: () => {
+              sfx.play('pop');
+              onNightGuard(me.id);
+            },
+          };
+        }
+      } else if (myRole === 'witch') {
+        if (witchVictim && priv?.witchHealLeft) {
+          primarySlot = {
+            icon: '💚',
+            label: 'CỨU',
+            title: `Dùng bình Cứu ${witchVictim.name} (J)`,
+            gradient: 'from-emerald-400 to-green-600 text-black',
+            disabled: false,
+            onTrigger: () =>
+              performOrWalkNightAction(witchVictim, () => {
+                sfx.play('potion');
+                onNightWitch({ heal: true, poisonTargetId: null });
+              }),
+          };
+        }
+        if (priv?.witchPoisonLeft) {
+          secondarySlot = {
+            icon: '☠️',
+            label: pointerTarget ? 'ĐỘC' : 'CHỌN ĐỘC',
+            title: 'Đầu độc mục tiêu đang trỏ (K)',
+            gradient: 'from-purple-500 to-violet-800 text-white',
+            disabled: !pointerTarget,
+            onTrigger: () =>
+              pointerTarget &&
+              performOrWalkNightAction(pointerTarget, () => {
+                sfx.play('potion');
+                onNightWitch({ heal: false, poisonTargetId: pointerTarget.id });
+                setWitchMode('idle');
+              }),
+          };
+        }
+      } else if (myRole === 'cupid' && room.dayCount === 1) {
+        primarySlot = {
+          icon: '💘',
+          label: `TIM (${cupidPick.length}/2)`,
+          title: 'Chọn/Bỏ ghép đôi người đang trỏ (J)',
+          gradient: 'from-pink-400 to-rose-600 text-white',
+          disabled: !pointerTarget,
+          onTrigger: () => {
+            if (!pointerTarget) return;
+            sfx.play('click');
+            setCupidPick((prev) => {
+              if (prev.includes(pointerTarget.id)) return prev.filter((x) => x !== pointerTarget.id);
+              if (prev.length >= 2) return [prev[1], pointerTarget.id];
+              return [...prev, pointerTarget.id];
+            });
+          },
+        };
+        if (cupidPick.length === 2) {
+          secondarySlot = {
+            icon: '✨',
+            label: 'GHÉP ĐÔI',
+            title: 'Chạy tới bắn tên ghép đôi (K)',
+            gradient: 'from-fuchsia-400 to-pink-600 text-white',
+            disabled: false,
+            onTrigger: () => {
+              const second = room.players.find((x) => x.id === cupidPick[1]);
+              const pair = [...cupidPick];
+              setCupidPick([]);
+              performOrWalkNightAction(second, () => {
+                sfx.play('chime');
+                onNightCupid(pair);
+              });
+            },
+          };
+        }
+      }
+    }
+  } else if (canMeleeNow) {
+    primarySlot = {
+      icon: '👊',
+      label: 'ĐẤM',
+      title: 'Đấm (J)',
+      gradient: 'from-amber-300 to-amber-500 text-black',
+      cooldownPct: controller.cooldowns.punchPct,
+      onTrigger: () => controller.triggerMelee('punch'),
+    };
+    secondarySlot = {
+      icon: '🦵',
+      label: 'ĐÁ',
+      title: 'Đá văng (K)',
+      gradient: 'from-orange-400 to-red-600 text-white',
+      cooldownPct: controller.cooldowns.kickPct,
+      onTrigger: () => controller.triggerMelee('kick'),
+    };
+  }
+
+  const actionSlots = { primary: primarySlot, secondary: secondarySlot };
+  actionHandlersRef.current = {
+    primary: primarySlot && !primarySlot.disabled ? primarySlot.onTrigger : null,
+    secondary: secondarySlot && !secondarySlot.disabled ? secondarySlot.onTrigger : null,
+  };
 
   const showConvertedBanner =
     priv?.convertedOnDay &&
@@ -734,8 +934,23 @@ export default function VillageArena({
             isNight && isWolfRole(myRole) && Object.values(priv?.wolfVotes || {}).includes(p.id);
           const wolfCurseTarget = wolfTargeting && Boolean(priv?.curseActive);
           const cupidPicked = cupidPick.includes(p.id);
-          const isSelected = activeTargetId === p.id || cupidPicked;
+          const isPointerTarget = pointerTarget?.id === p.id;
+          const isSelected = activeTargetId === p.id || cupidPicked || isPointerTarget;
           const targetable = isTargetableNow(p);
+
+          const pointerColorClass = isHunterActive
+            ? 'text-red-400 border-red-400'
+            : isWolfTurn
+              ? 'text-rose-400 border-rose-400'
+              : myRole === 'seer' && isMySoloNightTurn
+                ? 'text-indigo-300 border-indigo-400'
+                : myRole === 'guard' && isMySoloNightTurn
+                  ? 'text-sky-300 border-sky-400'
+                  : myRole === 'witch' && isMySoloNightTurn
+                    ? 'text-purple-300 border-purple-400'
+                    : myRole === 'cupid' && isMySoloNightTurn
+                      ? 'text-pink-300 border-pink-400'
+                      : 'text-amber-300 border-amber-400';
 
           const reactions = activeReactions.filter((r) => r.targetId === p.id);
           const bubble = chatBubbles[p.id];
@@ -774,6 +989,29 @@ export default function VillageArena({
                 }`}
                 style={{ width: 58, height: 15 }}
               />
+
+              {/* Proximity / Selection Target Pointer Ring & Floating ▼ Arrow (private to local player!) */}
+              {isPointerTarget && (
+                <>
+                  <div
+                    className={`pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 w-[74px] h-[24px] rounded-full border-2 border-dashed animate-pulse ${pointerColorClass}`}
+                  />
+                  <div
+                    className={`pointer-events-none anim-target-pointer absolute -top-7 left-1/2 z-[45] flex flex-col items-center ${pointerColorClass}`}
+                  >
+                    <span className="rounded-full bg-[#191413]/95 border border-current px-1.5 py-0.2 text-[9px] font-black shadow whitespace-nowrap">
+                      {isHunterActive
+                        ? '🎯 MỤC TIÊU'
+                        : isNight && isWolfTurn
+                          ? '🐺 CHỌN MỒI'
+                          : isNight && isMySoloNightTurn
+                            ? '✨ MỤC TIÊU'
+                            : 'CHỌN'}
+                    </span>
+                    <span className="text-base leading-none drop-shadow-[0_2px_0_#140f0e] -mt-0.5">▼</span>
+                  </div>
+                </>
+              )}
 
               {bubble && (
                 <div
@@ -1050,9 +1288,17 @@ export default function VillageArena({
             </div>
           )}
 
-          {isHunterActive && (
+          {room.phase === PHASES.HUNTER_SHOT && activeHunter && (
             <div className="rounded-xl bg-red-600/95 border-2 border-[#140f0e] px-3.5 py-1.5 text-xs font-black text-white shadow-lg animate-pulse text-center">
-              🏹 BẠN ĐÃ HY SINH! Chạm vào 1 người còn sống rồi bấm BẮN KÉO THEO!
+              {isHunterActive
+                ? '🏹 BẠN LÀ THỢ SĂN (15s)! Toàn làng đều nghe Mic — chọn mục tiêu rồi bấm 🔫 BẮN!'
+                : `🏹 THỢ SĂN ${activeHunter.name} ĐANG RÚT SÚNG (15s)! Toàn bộ mọi người đều được bật Mic nói!`}
+            </div>
+          )}
+
+          {room.hunterShotBanner && room.phase !== PHASES.HUNTER_SHOT && (
+            <div className="rounded-xl bg-amber-950/95 border-2 border-red-500 px-3.5 py-1.5 text-xs font-black text-amber-200 shadow-lg text-center">
+              💥 ĐOÀNG! Thợ Săn <b>{room.hunterShotBanner.hunterName}</b> đã bắn hạ <b>{room.hunterShotBanner.targetName}</b>!
             </div>
           )}
         </div>
@@ -1065,7 +1311,7 @@ export default function VillageArena({
           className="absolute top-14 left-3 z-30 rounded-xl bg-[#191413]/88 border border-amber-400/40 px-2.5 py-1.5 text-[10.5px] text-amber-100 flex items-center gap-2 shadow-lg max-w-[92vw]"
         >
           <span>
-            <b>WASD</b> Chạy • <b>Shift</b> Nhanh • <b>Space</b> Nhảy • <b>J</b> Đấm 👊 • <b>K</b> Đá 🦵 • <b>ESC</b> Cài đặt
+            <b>WASD</b> Chạy • <b>Shift</b> Nhanh • <b>Space</b> Nhảy • <b>J/K</b> Đấm/Đá (hoặc Chiêu Đêm) • <b>ESC</b> Cài đặt
           </span>
           <button
             type="button"
@@ -1199,25 +1445,33 @@ export default function VillageArena({
         )}
 
         <div className="flex flex-wrap items-center justify-center gap-1.5">
-          {/* Quick Melee Buttons on Desktop when in Courtyard / Discuss */}
-          {canMeleeNow && !showTouchJoystick && (
+          {/* Quick Action Buttons on Desktop (Melee by Day, Role Skills by Night & Hunter) */}
+          {!showTouchJoystick && (actionSlots.primary || actionSlots.secondary) && (
             <div className="ggd-card p-1 hidden sm:flex items-center gap-1 text-xs">
-              <button
-                type="button"
-                onClick={() => controller.triggerMelee('punch')}
-                className="ggd-btn bg-amber-400 text-black px-2.5 py-1 text-xs"
-                title="Đấm (J)"
-              >
-                👊 Đấm
-              </button>
-              <button
-                type="button"
-                onClick={() => controller.triggerMelee('kick')}
-                className="ggd-btn bg-orange-500 text-white px-2.5 py-1 text-xs"
-                title="Đá văng (K)"
-              >
-                🦵 Đá
-              </button>
+              {actionSlots.primary && (
+                <button
+                  type="button"
+                  disabled={actionSlots.primary.disabled}
+                  onClick={() => actionSlots.primary.onTrigger?.()}
+                  className={`ggd-btn bg-gradient-to-b ${actionSlots.primary.gradient} px-2.5 py-1 text-xs`}
+                  title={actionSlots.primary.title}
+                >
+                  <span>{actionSlots.primary.icon}</span>
+                  <span>{actionSlots.primary.label} (J)</span>
+                </button>
+              )}
+              {actionSlots.secondary && (
+                <button
+                  type="button"
+                  disabled={actionSlots.secondary.disabled}
+                  onClick={() => actionSlots.secondary.onTrigger?.()}
+                  className={`ggd-btn bg-gradient-to-b ${actionSlots.secondary.gradient} px-2.5 py-1 text-xs`}
+                  title={actionSlots.secondary.title}
+                >
+                  <span>{actionSlots.secondary.icon}</span>
+                  <span>{actionSlots.secondary.label} (K)</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -1529,16 +1783,16 @@ export default function VillageArena({
         </div>
       </div>
 
-      {/* MOBILE / MULTI-TOUCH VIRTUAL JOYSTICK + CUSTOMIZABLE JUMP / PUNCH / KICK */}
-      {canMoveNow && showTouchJoystick && !touchEditorOpen && (
+      {/* MOBILE / MULTI-TOUCH VIRTUAL JOYSTICK + ROLE-ADAPTIVE ACTION CLUSTER */}
+      {showTouchJoystick && !touchEditorOpen && (canMoveNow || actionSlots.primary || actionSlots.secondary) && (
         <VirtualJoystick
           enabled={true}
-          canMelee={canMeleeNow}
-          cooldowns={controller.cooldowns}
+          showJoystick={canMoveNow}
+          showJump={canMoveNow}
+          actionSlots={actionSlots}
           hudConfig={touchHudConfig}
           onMove={controller.setJoystick}
           onJump={controller.triggerJump}
-          onMelee={controller.triggerMelee}
         />
       )}
 

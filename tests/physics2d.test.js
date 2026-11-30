@@ -118,6 +118,11 @@ test('All 22 villagers have bespoke ghost.png sprites and sleeping_mat.png prop 
   }
 });
 
+test('Fixed movement speed slows down walk & run cleanly within target calm bounds', () => {
+  assert.ok(DEFAULT_MOVEMENT_CONFIG.walkSpeed <= 170, 'Walk speed must be calm <= 170 u/s');
+  assert.ok(DEFAULT_MOVEMENT_CONFIG.walkSpeed * DEFAULT_MOVEMENT_CONFIG.runMultiplier <= 225, 'Run speed <= 225 u/s');
+});
+
 test('Touch HUD config normalizes bounds cleanly and mirrors left/right-handed layouts', () => {
   const norm = normalizeTouchHudConfig({
     joystickMode: 'floating',

@@ -93,14 +93,14 @@ export function stepRoomBotsTick(room, io, dt = 0.14) {
     if (!bot.alive) {
       // Bot đã chết hóa Hồn Ma bay lơ lửng quanh sân
       shouldWalk = true;
-      speed = 165;
+      speed = 132;
     } else if (isFreeRoam) {
       shouldWalk = true;
-      speed = room.phase === PHASES.LOBBY ? 210 : 175;
+      speed = room.phase === PHASES.LOBBY ? 150 : 126;
     } else if (isNight) {
       if (room.nightStage === 'EARLY' && isWolfRole(bot.role) && !room.nightActions.wolfLocked) {
         shouldWalk = true;
-        speed = 265;
+        speed = 186;
       } else if (!room.villagePowersLost) {
         if (
           room.nightStage === 'EARLY' &&
@@ -108,14 +108,14 @@ export function stepRoomBotsTick(room, io, dt = 0.14) {
             (bot.role === 'cupid' && room.dayCount === 1 && room.nightActions.cupidTargets.length < 2))
         ) {
           shouldWalk = true;
-          speed = 230;
+          speed = 172;
         } else if (
           room.nightStage === 'LATE' &&
           ((bot.role === 'seer' && !room.nightActions.seerSubmitted) ||
             (bot.role === 'witch' && !room.nightActions.witchSubmitted && (bot.witchHealLeft || bot.witchPoisonLeft)))
         ) {
           shouldWalk = true;
-          speed = 230;
+          speed = 172;
         }
       }
     }
@@ -184,7 +184,7 @@ export function stepRoomBotsTick(room, io, dt = 0.14) {
       bot.x = nextPos.x;
       bot.y = nextPos.y;
       bot.facing = Math.abs(nx) > 0.1 ? (nx > 0 ? 1 : -1) : bot.facing || 1;
-      bot.anim = !bot.alive ? 'ghost' : speed > 240 ? 'run' : 'walk';
+      bot.anim = !bot.alive ? 'ghost' : speed > 180 ? 'run' : 'walk';
     }
 
     const nextRx = Math.round(bot.x);

@@ -19,7 +19,45 @@ body {
   font-family: 'Nunito', 'Be Vietnam Pro', system-ui, sans-serif;
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+body.arena-locked {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+body,
+body * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+img {
+  -webkit-user-drag: none;
+  user-drag: none;
+}
+
+input,
+textarea,
+select,
+[contenteditable='true'] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+  touch-action: manipulation;
+}
+
+[class*='overflow-y-auto'] {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
 }
 
 #root {
@@ -297,6 +335,11 @@ body {
   50% { transform: translateY(-7px); opacity: 1; }
 }
 
+@keyframes targetPointerBob {
+  0%, 100% { transform: translate(-50%, 0); }
+  50% { transform: translate(-50%, -6px); }
+}
+
 @keyframes campfireFlicker {
   0%, 100% {
     transform: scale(1) translateY(0);
@@ -400,11 +443,12 @@ body {
 
 .anim-seat-enter { animation: seatEnter 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
 .anim-arena-shake { animation: arenaShake 0.16s ease-in-out; }
-.anim-soul-idle { animation: soulBounce 2s ease-in-out infinite; transform-origin: bottom center; }
-.anim-talk-active { animation: talkBounce 0.42s ease-in-out infinite; transform-origin: bottom center; }
-.anim-sleep-nod { animation: sleepNod 3.1s ease-in-out infinite; transform-origin: bottom center; }
-.anim-sleep-lie { animation: sleepLieFlat 3.2s ease-in-out infinite; transform-origin: 50% 62%; }
-.anim-ghost { animation: ghostFloat 2.3s ease-in-out infinite; }
+.anim-soul-idle { animation: soulBounce 2.6s ease-in-out infinite; transform-origin: bottom center; }
+.anim-talk-active { animation: talkBounce 0.48s ease-in-out infinite; transform-origin: bottom center; }
+.anim-sleep-nod { animation: sleepNod 3.3s ease-in-out infinite; transform-origin: bottom center; }
+.anim-sleep-lie { animation: sleepLieFlat 3.4s ease-in-out infinite; transform-origin: 50% 62%; }
+.anim-ghost { animation: ghostFloat 3.0s ease-in-out infinite; }
+.anim-target-pointer { animation: targetPointerBob 0.85s ease-in-out infinite; }
 .anim-fire { animation: campfireFlicker 0.6s ease-in-out infinite; }
 .anim-smoke { animation: smokeRise 1.9s ease-out infinite; }
 .anim-zzz { animation: zzzFloat 2s ease-in-out infinite; }
@@ -462,15 +506,15 @@ body {
   50% { transform: rotate(-18deg); }
 }
 
-.rig-pose-walk .rig-body { animation: rigWalkBody 0.50s ease-in-out infinite; }
-.rig-pose-walk .rig-head { animation: rigWalkHead 0.50s ease-in-out -0.045s infinite; }
-.rig-pose-walk .rig-leg-a { animation: rigWalkLegA 0.50s ease-in-out infinite; }
-.rig-pose-walk .rig-leg-b { animation: rigWalkLegB 0.50s ease-in-out infinite; }
-.rig-pose-walk .rig-arm-a { animation: rigWalkArmA 0.50s ease-in-out infinite; }
-.rig-pose-walk .rig-arm-b { animation: rigWalkArmB 0.50s ease-in-out infinite; }
-.rig-pose-walk .rig-sheep { animation: rigWalkBody 0.45s ease-in-out -0.08s infinite; }
+.rig-pose-walk .rig-body { animation: rigWalkBody 0.68s ease-in-out infinite; }
+.rig-pose-walk .rig-head { animation: rigWalkHead 0.68s ease-in-out -0.05s infinite; }
+.rig-pose-walk .rig-leg-a { animation: rigWalkLegA 0.68s ease-in-out infinite; }
+.rig-pose-walk .rig-leg-b { animation: rigWalkLegB 0.68s ease-in-out infinite; }
+.rig-pose-walk .rig-arm-a { animation: rigWalkArmA 0.68s ease-in-out infinite; }
+.rig-pose-walk .rig-arm-b { animation: rigWalkArmB 0.68s ease-in-out infinite; }
+.rig-pose-walk .rig-sheep { animation: rigWalkBody 0.60s ease-in-out -0.08s infinite; }
 
-/* RUN CYCLE (0.33s snappy forward lean + compact joint swing so limbs stay locked in torso) */
+/* RUN CYCLE (0.48s steady forward lean + compact joint swing so limbs stay locked in torso) */
 @keyframes rigRunBody {
   0%, 100% { transform: translate3d(0, 1px, 0) rotate(9deg) scale(1.02, 0.97); }
   25%, 75% { transform: translate3d(0, -3px, 0) rotate(8deg) scale(0.98, 1.03); }
@@ -497,13 +541,13 @@ body {
   50% { transform: rotate(-26deg); }
 }
 
-.rig-pose-run .rig-body { animation: rigRunBody 0.33s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
-.rig-pose-run .rig-head { animation: rigRunHead 0.33s ease-in-out -0.04s infinite; }
-.rig-pose-run .rig-leg-a { animation: rigRunLegA 0.33s ease-in-out infinite; }
-.rig-pose-run .rig-leg-b { animation: rigRunLegB 0.33s ease-in-out infinite; }
-.rig-pose-run .rig-arm-a { animation: rigRunArmA 0.33s ease-in-out infinite; }
-.rig-pose-run .rig-arm-b { animation: rigRunArmB 0.33s ease-in-out infinite; }
-.rig-pose-run .rig-sheep { animation: rigRunBody 0.30s ease-in-out -0.07s infinite; }
+.rig-pose-run .rig-body { animation: rigRunBody 0.48s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+.rig-pose-run .rig-head { animation: rigRunHead 0.48s ease-in-out -0.05s infinite; }
+.rig-pose-run .rig-leg-a { animation: rigRunLegA 0.48s ease-in-out infinite; }
+.rig-pose-run .rig-leg-b { animation: rigRunLegB 0.48s ease-in-out infinite; }
+.rig-pose-run .rig-arm-a { animation: rigRunArmA 0.48s ease-in-out infinite; }
+.rig-pose-run .rig-arm-b { animation: rigRunArmB 0.48s ease-in-out infinite; }
+.rig-pose-run .rig-sheep { animation: rigRunBody 0.44s ease-in-out -0.08s infinite; }
 
 /* JUMP AIRBORNE */
 @keyframes rigJumpBody {
@@ -511,7 +555,7 @@ body {
   35% { transform: scale(0.94, 1.07) rotate(-4deg); }
   100% { transform: scale(0.97, 1.03) rotate(3deg); }
 }
-.rig-pose-jump .rig-body { animation: rigJumpBody 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.rig-pose-jump .rig-body { animation: rigJumpBody 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 .rig-pose-jump .rig-arm-a { transform: rotate(-52deg); }
 .rig-pose-jump .rig-arm-b { transform: rotate(-36deg); }
 .rig-pose-jump .rig-leg-a { transform: rotate(32deg); }
@@ -528,8 +572,8 @@ body {
   35% { transform: rotate(-92deg) scale(1.1); }
   100% { transform: rotate(-55deg); }
 }
-.rig-pose-punch .rig-body { animation: rigPunchBody 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-.rig-pose-punch .rig-arm-a { animation: rigPunchArm 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.rig-pose-punch .rig-body { animation: rigPunchBody 0.30s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.rig-pose-punch .rig-arm-a { animation: rigPunchArm 0.30s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 .rig-pose-punch .rig-arm-b { transform: rotate(36deg); }
 .rig-pose-punch .rig-leg-a { transform: rotate(-24deg); }
 .rig-pose-punch .rig-leg-b { transform: rotate(22deg); }
@@ -545,8 +589,8 @@ body {
   35% { transform: rotate(-84deg) scale(1.08); }
   100% { transform: rotate(-45deg); }
 }
-.rig-pose-kick .rig-body { animation: rigKickBody 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-.rig-pose-kick .rig-leg-a { animation: rigKickLeg 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.rig-pose-kick .rig-body { animation: rigKickBody 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.rig-pose-kick .rig-leg-a { animation: rigKickLeg 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 .rig-pose-kick .rig-leg-b { transform: rotate(18deg); }
 .rig-pose-kick .rig-arm-a { transform: rotate(42deg); }
 .rig-pose-kick .rig-arm-b { transform: rotate(-35deg); }

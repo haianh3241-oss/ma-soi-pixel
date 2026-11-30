@@ -270,20 +270,20 @@ export function assignFixedSleepSpots(players) {
 
   const sleepBounds = {
     ...ARENA_WALKABLE_BOUNDS,
-    minY: Math.max(ARENA_WALKABLE_BOUNDS.minY, 328), // Keep sleeping mats below Gallows roof
+    minY: Math.max(ARENA_WALKABLE_BOUNDS.minY, 336), // Keep top mats cleanly below Gallows crossbeam
   };
 
+  // Arrange everyone in a cozy glowing ring around the central Campfire
+  const radiusScale = sleepers.length <= 6 ? 0.64 : sleepers.length <= 10 ? 0.78 : 0.92;
   const spots = sleepers.map((p, idx) => {
-    const fallback = getRingSpawnPosition(idx, sleepers.length, 0.92);
-    const startX = Number.isFinite(p.x) ? p.x : fallback.x;
-    const startY = Number.isFinite(p.y) ? p.y : fallback.y;
-    const clean = resolveWorldCollisions(startX, startY, 38, { bounds: sleepBounds });
+    const ringPos = getRingSpawnPosition(idx, sleepers.length, radiusScale);
+    const clean = resolveWorldCollisions(ringPos.x, ringPos.y, 40, { bounds: sleepBounds });
     return { p, x: clean.x, y: clean.y };
   });
 
-  // De-overlap any sleepers standing close together so every bamboo mat has its own clean spot
-  const minSep = 88;
-  for (let pass = 0; pass < 16; pass++) {
+  // Extra safety pass to guarantee zero mat overlap even up to 16 players
+  const minSep = 84;
+  for (let pass = 0; pass < 10; pass++) {
     for (let i = 0; i < spots.length; i++) {
       for (let j = i + 1; j < spots.length; j++) {
         const dx = spots[j].x - spots[i].x;
@@ -291,16 +291,14 @@ export function assignFixedSleepSpots(players) {
         const dist = Math.hypot(dx, dy);
         if (dist < minSep) {
           const push = (minSep - dist) * 0.52;
-          const angle = dist > 1e-3 ? Math.atan2(dy, dx) : (i * 1.7 + j * 2.3);
-          const nx = Math.cos(angle);
-          const ny = Math.sin(angle);
-          spots[i].x -= nx * push;
-          spots[i].y -= ny * push;
-          spots[j].x += nx * push;
-          spots[j].y += ny * push;
+          const angle = dist > 1e-3 ? Math.atan2(dy, dx) : i * 1.7 + j * 2.3;
+          spots[i].x -= Math.cos(angle) * push;
+          spots[i].y -= Math.sin(angle) * push;
+          spots[j].x += Math.cos(angle) * push;
+          spots[j].y += Math.sin(angle) * push;
         }
       }
-      const bounded = resolveWorldCollisions(spots[i].x, spots[i].y, 38, { bounds: sleepBounds });
+      const bounded = resolveWorldCollisions(spots[i].x, spots[i].y, 40, { bounds: sleepBounds });
       spots[i].x = bounded.x;
       spots[i].y = bounded.y;
     }
@@ -1123,6 +1121,8 @@ export function sanitizeRoomForPlayer(room, viewerId) {
     players,
     accusedId: room.accusedId,
     activeHunterId: room.phase === PHASES.HUNTER_SHOT ? room.hunterQueue[0] || null : null,
+    hunterShotBanner:
+      room.hunterShotBanner && Date.now() < room.hunterShotBanner.expiresAt ? room.hunterShotBanner : null,
     pendingDeaths: (room.pendingDeaths || []).map((d) => ({
       playerId: d.playerId,
       name: d.name,
@@ -1200,7 +1200,10 @@ export function computeVoicePermissions(room, viewer) {
   }
 
   // Daytime / Dawn / Hunter / Defense / Verdict
-  if (viewerIsDead) {
+  const activeHunterId = room.phase === PHASES.HUNTER_SHOT ? room.hunterQueue?.[0] : null;
+  const isActiveHunter = Boolean(activeHunterId && viewer.id === activeHunterId);
+
+  if (viewerIsDead && !isActiveHunter) {
     return {
       canSpeak: true,
       channel: 'dead',
@@ -1213,11 +1216,16 @@ export function computeVoicePermissions(room, viewer) {
   return {
     canSpeak: true,
     channel: 'village',
-    label:
-      room.phase === PHASES.DAY_DEFENSE && room.accusedId === viewer.id
-        ? 'Bục Trăn Trối (Đang Biện Hộ)'
-        : 'Cả Làng Thảo Luận',
-    hearablePeerIds: others.filter((p) => p.alive && !p.isSpectator).map((p) => p.id),
+    label: isActiveHunter
+      ? '🏹 Thợ Săn Nổ Súng (Cả Làng Đều Nghe!)'
+      : room.phase === PHASES.HUNTER_SHOT
+        ? '🏹 Thợ Săn Đang Ngắm (Mọi Người Đều Nói!)'
+        : room.phase === PHASES.DAY_DEFENSE && room.accusedId === viewer.id
+          ? 'Bục Trăn Trối (Đang Biện Hộ)'
+          : 'Cả Làng Thảo Luận',
+    hearablePeerIds: others
+      .filter((p) => (p.alive && !p.isSpectator) || (activeHunterId && p.id === activeHunterId))
+      .map((p) => p.id),
     audibleToPeerIds: others.map((p) => p.id),
   };
 }

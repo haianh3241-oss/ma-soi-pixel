@@ -167,7 +167,7 @@ function enterHunterShot(room) {
     id: Date.now() + Math.random(),
     day: room.dayCount,
     type: 'info',
-    text: `🏹 Trước lúc ngã xuống, ${hunter?.name} rút súng chuẩn bị bắn kéo theo 1 người!`,
+    text: `🏹 THỢ SĂN ${hunter?.name} vừa ngã xuống và có 15 giây rút súng bắn kéo theo 1 người! Mọi người đều có thể bật Mic nói chuyện!`,
   });
   setPhaseTimer(room, 15000, () => {
     // Hunter timed out without shooting
@@ -175,6 +175,7 @@ function enterHunterShot(room) {
     afterHunterShot(room);
   });
   broadcastRoom(room);
+  broadcastSfx(room, 'drum');
   scheduleBotActions(room, botHandlers);
 }
 
@@ -369,11 +370,17 @@ const botHandlers = {
       room.stats.shotVillager = hunter.id;
     }
     applyDeathsWithChains(room, [{ playerId: target.id, cause: 'hunter' }], 'DAY');
+    room.hunterShotBanner = {
+      id: Date.now() + Math.random(),
+      hunterName: hunter.name,
+      targetName: target.name,
+      expiresAt: Date.now() + 5500,
+    };
     room.publicLogs.push({
       id: Date.now() + Math.random(),
       day: room.dayCount,
       type: 'death',
-      text: `💥 ĐOÀNG! ${hunter.name} nổ phát súng cuối cùng hạ gục ${target.name}! (Vai trò vẫn được giữ kín)`,
+      text: `💥 ĐOÀNG! Thợ Săn ${hunter.name} đã nổ súng bắn hạ ${target.name}! (Vai trò nạn nhân vẫn được giữ kín)`,
     });
     room.secretLogs.push(`🏹 Thợ Săn ${hunter.name} bắn kéo theo ${target.name}.`);
     broadcastSfx(room, 'gunshot');
@@ -754,9 +761,12 @@ io.on('connection', (socket) => {
     if (!ctx || !text) return;
     const { room, player } = ctx;
     const isGameOverOrLobby = room.phase === PHASES.LOBBY || room.phase === PHASES.GAME_OVER;
+    const isActiveHunter = room.phase === PHASES.HUNTER_SHOT && room.hunterQueue?.[0] === player.id;
     let allowedChannel = 'village';
     if (!isGameOverOrLobby) {
-      if (!player.alive || player.isSpectator) {
+      if (isActiveHunter) {
+        allowedChannel = 'village';
+      } else if (!player.alive || player.isSpectator) {
         allowedChannel = 'dead';
       } else if (room.phase === PHASES.NIGHT) {
         if (isWolfRole(player.role)) allowedChannel = 'wolf';
@@ -784,8 +794,27 @@ io.on('connection', (socket) => {
     const resolved = resolveWorldCollisions(Number(x), Number(y), DEFAULT_MOVEMENT_CONFIG.colliderRadius, {
       ignoreObstacles: !player.alive || player.isSpectator,
     });
-    player.x = resolved.x;
-    player.y = resolved.y;
+    // Server-side speed sanity cap (keeps movement speed fixed & fair for everyone)
+    const now = Date.now();
+    const dtSec = Math.min(0.45, Math.max(0.05, (now - (player.lastMoveAt || now - 100)) / 1000));
+    player.lastMoveAt = now;
+    const maxStep =
+      DEFAULT_MOVEMENT_CONFIG.walkSpeed *
+        DEFAULT_MOVEMENT_CONFIG.runMultiplier *
+        DEFAULT_MOVEMENT_CONFIG.nightWolfSpeedMultiplier *
+        dtSec +
+      160;
+    const dx = resolved.x - (player.x ?? resolved.x);
+    const dy = resolved.y - (player.y ?? resolved.y);
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxStep && dist < 420) {
+      const clampRatio = maxStep / dist;
+      player.x = Math.round((player.x ?? resolved.x) + dx * clampRatio);
+      player.y = Math.round((player.y ?? resolved.y) + dy * clampRatio);
+    } else {
+      player.x = resolved.x;
+      player.y = resolved.y;
+    }
     player.z = Math.max(0, Math.min(260, Number(z) || 0));
     player.facing = facing < 0 ? -1 : 1;
     player.anim = typeof anim === 'string' ? anim.slice(0, 16) : 'idle';
@@ -881,14 +910,16 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('voice:chunk', ({ audio, level }) => {
+  socket.on('voice:chunk', ({ phase: pktPhase, channel: pktChannel, audio, level }) => {
     const ctx = getCtx();
     if (!ctx || !audio) return;
+    if (pktPhase && pktPhase !== ctx.room.phase) return;
     const byteLen = audio.byteLength || audio.length || 0;
     if (byteLen < 5 || byteLen > 16384) return;
 
     const perms = computeVoicePermissions(ctx.room, ctx.player);
     if (!perms.canSpeak || !perms.audibleToPeerIds?.length) return;
+    if (pktChannel && pktChannel !== perms.channel) return;
 
     const audibleSet = new Set(perms.audibleToPeerIds);
     for (const target of ctx.room.players) {
@@ -898,6 +929,8 @@ io.on('connection', (socket) => {
       if (!targetPerms.hearablePeerIds.includes(ctx.player.id)) continue;
       io.to(target.socketId).emit('voice:chunk', {
         fromId: ctx.player.id,
+        phase: ctx.room.phase,
+        channel: perms.channel,
         audio,
         level: typeof level === 'number' ? level : 1,
       });

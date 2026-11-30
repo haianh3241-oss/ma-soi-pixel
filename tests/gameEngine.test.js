@@ -347,20 +347,40 @@ test('Night/Witch/Hunter death causes remain masked as unknown until GAME_OVER (
   assert.equal(endView.players.find((p) => p.id === 'p2').deathInfo.cause, 'wolf');
 });
 
-test('assignFixedSleepSpots separates stacked players onto distinct bamboo mats without overlap', () => {
-  const room = setup5PlayerRoom();
-  // Force all 5 living villagers onto the exact same spot
-  for (const p of room.players) {
-    p.x = 800;
-    p.y = 700;
+test('Campfire sleep ring places up to 16 players cleanly around central Campfire and Hunter voice shares village channel', () => {
+  const host = createPlayer({ id: 'p1', name: 'ChuPhong', avatarId: 'blacksmith' });
+  const room = createRoom(host, 'CAMP16');
+  for (let i = 2; i <= 16; i++) {
+    room.players.push(createPlayer({ id: `p${i}`, name: `Dan${i}`, avatarId: 'farmer' }));
   }
+  startGame(room);
   enterNight(room);
+
+  for (const p of room.players) {
+    const distFire = Math.hypot(p.sleepOrigin.x - 800, p.sleepOrigin.y - 549);
+    assert.ok(distFire >= 120 && distFire <= 440, `Expected sleeper ${p.id} in Campfire ring, got dist=${distFire}`);
+  }
   for (let i = 0; i < room.players.length; i++) {
     for (let j = i + 1; j < room.players.length; j++) {
       const a = room.players[i].sleepOrigin;
       const b = room.players[j].sleepOrigin;
-      const dist = Math.hypot(a.x - b.x, a.y - b.y);
-      assert.ok(dist >= 75, `Sleep mats ${i} & ${j} overlapped: dist=${dist}`);
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 75, '16-player sleep mats must not overlap');
     }
   }
+
+  // Dying active Hunter shares 'village' voice channel with all living players during HUNTER_SHOT
+  room.players[1].role = 'hunter';
+  room.players[1].alive = false;
+  room.hunterQueue = ['p2'];
+  room.phase = PHASES.HUNTER_SHOT;
+
+  const hunterVoice = computeVoicePermissions(room, room.players[1]);
+  assert.equal(hunterVoice.canSpeak, true);
+  assert.equal(hunterVoice.channel, 'village');
+  assert.ok(hunterVoice.hearablePeerIds.includes('p1'));
+  assert.ok(hunterVoice.audibleToPeerIds.includes('p1'));
+
+  const livingVoice = computeVoicePermissions(room, room.players[0]);
+  assert.ok(livingVoice.hearablePeerIds.includes('p2'));
+  assert.ok(livingVoice.audibleToPeerIds.includes('p2'));
 });

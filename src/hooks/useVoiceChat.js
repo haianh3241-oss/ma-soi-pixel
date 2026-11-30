@@ -7,6 +7,7 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
   const [localMicLevel, setLocalMicLevel] = useState(0); // 0..100 live mic meter
   const [speakingPeers, setSpeakingPeers] = useState({}); // playerId -> boolean
   const [peerVolumes, setPeerVolumes] = useState({}); // playerId -> 0..2
+  const [autoMutedReason, setAutoMutedReason] = useState(null);
   const [masterVolume, setMasterVolumeState] = useState(() => {
     const saved = localStorage.getItem('macho_voice_vol');
     return saved !== null ? Math.max(0, Math.min(2, Number(saved))) : 1;
@@ -17,6 +18,8 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
   const compressorRef = useRef(null);
   const masterGainRef = useRef(null);
   const processorRef = useRef(null);
+  const hpFilterRef = useRef(null);
+  const presenceFilterRef = useRef(null);
   const captureGainRef = useRef(null);
   const localSourceRef = useRef(null);
 
@@ -25,13 +28,16 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
   const speakingUntilRef = useRef(new Map()); // playerId -> timestamp ms
 
   const voicePermsRef = useRef(voicePerms);
+  const roomPhaseRef = useRef(room?.phase || 'LOBBY');
   const micEnabledRef = useRef(micEnabled);
   const peerVolumesRef = useRef(peerVolumes);
   const masterVolumeRef = useRef(masterVolume);
-  const agcGainRef = useRef(1.2);
+  const prevChannelRef = useRef(voicePerms?.channel || 'muted');
+  const agcGainRef = useRef(1.15);
   const vadHoldRef = useRef(0);
 
   voicePermsRef.current = voicePerms;
+  roomPhaseRef.current = room?.phase || 'LOBBY';
   micEnabledRef.current = micEnabled;
   peerVolumesRef.current = peerVolumes;
   masterVolumeRef.current = masterVolume;
@@ -42,12 +48,13 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return null;
       const ctx = new Ctx();
+      // Gentle broadcast limiter so voices stay even without pumping/ducking
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -24;
-      compressor.knee.value = 18;
-      compressor.ratio.value = 6;
-      compressor.attack.value = 0.004;
-      compressor.release.value = 0.16;
+      compressor.threshold.value = -8;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 3;
+      compressor.attack.value = 0.005;
+      compressor.release.value = 0.2;
 
       const masterGain = ctx.createGain();
       masterGain.gain.value = masterVolumeRef.current;
@@ -84,7 +91,7 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
     }
     peerGainsRef.current.forEach((gainNode, peerId) => {
       const target = hearable.has(peerId)
-        ? Math.max(0, Math.min(2.4, (peerVolumesRef.current[peerId] ?? 1) * 1.15))
+        ? Math.max(0, Math.min(2.2, (peerVolumesRef.current[peerId] ?? 1) * 1.1))
         : 0;
       if (audioCtxRef.current) {
         gainNode.gain.setTargetAtTime(target, audioCtxRef.current.currentTime, 0.015);
@@ -98,6 +105,26 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
     syncPeerGains();
   }, [voicePerms?.hearablePeerIds, peerVolumes, masterVolume, syncPeerGains]);
 
+  // Flush jitter buffers on channel change and auto-mute Wolves leaving Night channel so they never leak at Dawn!
+  useEffect(() => {
+    const curChannel = voicePerms?.channel || 'muted';
+    const prevChannel = prevChannelRef.current;
+    if (curChannel !== prevChannel) {
+      peerNextTimeRef.current.clear();
+      speakingUntilRef.current.clear();
+      setSpeakingPeers({});
+
+      if (prevChannel === 'wolf' && curChannel !== 'wolf' && micEnabledRef.current) {
+        setMicEnabled(false);
+        micEnabledRef.current = false;
+        setLocalMicLevel(0);
+        setAutoMutedReason('🐺 Trời vừa sáng — Mic kênh Sói đã tự ngắt để tránh nói hớ!');
+        setTimeout(() => setAutoMutedReason(null), 5000);
+      }
+      prevChannelRef.current = curChannel;
+    }
+  }, [voicePerms?.channel]);
+
   // Reflect local stream track muted state on UI permission changes
   useEffect(() => {
     const stream = localStreamRef.current;
@@ -109,7 +136,7 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
     if (!allowed) setLocalMicLevel(0);
   }, [micEnabled, voicePerms?.canSpeak]);
 
-  // Setup local capture -> Adaptive AGC + VAD Gate -> 16kHz IMA-ADPCM -> Server SFU relay
+  // Setup local capture -> High-Pass 110Hz + Clarity Boost 2.6kHz -> Smooth Normalizer + VAD -> 16kHz ADPCM
   const setupMicPipeline = useCallback(
     (stream) => {
       const ctx = ensureAudioOutput();
@@ -117,11 +144,24 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
 
       try {
         processorRef.current?.disconnect();
+        presenceFilterRef.current?.disconnect();
+        hpFilterRef.current?.disconnect();
         localSourceRef.current?.disconnect();
         captureGainRef.current?.disconnect();
       } catch {}
 
       const src = ctx.createMediaStreamSource(stream);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 110;
+      hp.Q.value = 0.7;
+
+      const presence = ctx.createBiquadFilter();
+      presence.type = 'peaking';
+      presence.frequency.value = 2600;
+      presence.Q.value = 1.0;
+      presence.gain.value = 3.5;
+
       const processor = ctx.createScriptProcessor(2048, 1, 1);
       const zeroOut = ctx.createGain();
       zeroOut.gain.value = 0;
@@ -139,9 +179,9 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
         for (let i = 0; i < raw.length; i++) sumSq += raw[i] * raw[i];
         const rms = Math.sqrt(sumSq / raw.length);
 
-        // Smooth Voice Activity Detection gate (~320ms hangover tail so word endings don't clip)
-        if (rms > 0.0065) {
-          vadHoldRef.current = 8;
+        // Smooth VAD gate (~340ms hangover tail so word endings never chop)
+        if (rms > 0.0055) {
+          vadHoldRef.current = 9;
         } else if (vadHoldRef.current > 0) {
           vadHoldRef.current -= 1;
         }
@@ -151,32 +191,45 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
           return;
         }
 
-        // Adaptive Automatic Gain Control so whisperers boost clearly and shouters don't clip
-        const desiredGain = Math.min(3.4, Math.max(0.75, 0.14 / Math.max(rms, 0.01)));
-        const rate = desiredGain < agcGainRef.current ? 0.35 : 0.08;
+        // Gentle slow-tracking normalizer (prevents rapid "to-bé" volume pumping)
+        const desiredGain = Math.min(2.1, Math.max(0.85, 0.11 / Math.max(rms, 0.018)));
+        const rate = desiredGain < agcGainRef.current ? 0.05 : 0.025;
         agcGainRef.current = agcGainRef.current * (1 - rate) + desiredGain * rate;
 
         const gain = agcGainRef.current;
         const normalized = new Float32Array(raw.length);
         for (let i = 0; i < raw.length; i++) {
-          normalized[i] = Math.tanh(raw[i] * gain);
+          let s = raw[i] * gain;
+          // Soft-clip only peaks > 0.92 so natural loudness dynamics stay clean
+          if (s > 0.92) s = 0.92 + Math.tanh((s - 0.92) * 3) * 0.08;
+          else if (s < -0.92) s = -0.92 + Math.tanh((s + 0.92) * 3) * 0.08;
+          normalized[i] = s;
         }
 
-        const visualLevel = Math.min(100, Math.round(Math.min(1, rms * gain * 3.2) * 100));
+        const visualLevel = Math.min(100, Math.round(Math.min(1, rms * gain * 3.4) * 100));
         setLocalMicLevel(visualLevel);
-        speakingUntilRef.current.set(myId, Date.now() + 320);
+        speakingUntilRef.current.set(myId, Date.now() + 340);
 
         if (!perms?.audibleToPeerIds?.length) return;
         const pcm16k = downsampleTo16k(normalized, ctx.sampleRate);
         const packet = encodeAdpcm(pcm16k);
-        socket.emit('voice:chunk', { audio: packet.buffer, level: visualLevel });
+        socket.emit('voice:chunk', {
+          phase: roomPhaseRef.current,
+          channel: perms.channel,
+          audio: packet.buffer,
+          level: visualLevel,
+        });
       };
 
-      src.connect(processor);
+      src.connect(hp);
+      hp.connect(presence);
+      presence.connect(processor);
       processor.connect(zeroOut);
       zeroOut.connect(ctx.destination);
 
       localSourceRef.current = src;
+      hpFilterRef.current = hp;
+      presenceFilterRef.current = presence;
       processorRef.current = processor;
       captureGainRef.current = zeroOut;
     },
@@ -190,14 +243,20 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
     }
   }, [socket, setupMicPipeline]);
 
-  // Receive voice packets from Server SFU relay and play through compressor
+  // Receive voice packets from Server SFU relay (enforces exact phase + permission gating)
   useEffect(() => {
     if (!socket) return;
 
-    const onVoiceChunk = ({ fromId, audio }) => {
+    const onVoiceChunk = ({ fromId, phase: pktPhase, channel: pktChannel, audio }) => {
       if (!fromId || fromId === myId || !audio) return;
-      const hearable = new Set(voicePermsRef.current?.hearablePeerIds || []);
+      if (pktPhase && roomPhaseRef.current && pktPhase !== roomPhaseRef.current) return;
+      const perms = voicePermsRef.current;
+      const hearable = new Set(perms?.hearablePeerIds || []);
       if (!hearable.has(fromId)) return;
+      // During Night, only accept exact same private channel (dead <-> dead or wolf <-> wolf)
+      if (roomPhaseRef.current === 'NIGHT' && pktChannel && perms?.channel && pktChannel !== perms.channel) {
+        return;
+      }
 
       const ctx = ensureAudioOutput();
       if (!ctx || ctx.state === 'suspended' || !compressorRef.current) return;
@@ -210,7 +269,7 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
       let gainNode = peerGainsRef.current.get(fromId);
       if (!gainNode) {
         gainNode = ctx.createGain();
-        gainNode.gain.value = Math.max(0, Math.min(2.4, (peerVolumesRef.current[fromId] ?? 1) * 1.15));
+        gainNode.gain.value = Math.max(0, Math.min(2.2, (peerVolumesRef.current[fromId] ?? 1) * 1.1));
         gainNode.connect(compressorRef.current);
         peerGainsRef.current.set(fromId, gainNode);
       }
@@ -224,8 +283,8 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
 
       const now = ctx.currentTime;
       let nextTime = peerNextTimeRef.current.get(fromId) || 0;
-      if (nextTime < now || nextTime > now + 0.25) {
-        nextTime = now + 0.055; // 55ms smooth jitter buffer
+      if (nextTime < now || nextTime > now + 0.35) {
+        nextTime = now + 0.08; // 80ms smooth jitter buffer prevents micro-chops on 4G/Wi-Fi
       }
       src.start(nextTime);
       peerNextTimeRef.current.set(fromId, nextTime + buffer.duration);
@@ -284,6 +343,8 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
     return () => {
       try {
         processorRef.current?.disconnect();
+        presenceFilterRef.current?.disconnect();
+        hpFilterRef.current?.disconnect();
         localSourceRef.current?.disconnect();
         captureGainRef.current?.disconnect();
       } catch {}
@@ -293,6 +354,7 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
 
   const toggleMic = useCallback(async () => {
     ensureAudioOutput();
+    setAutoMutedReason(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setMicPermission('unsupported');
       return;
@@ -345,6 +407,7 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
     speakingPeers,
     peerVolumes,
     masterVolume,
+    autoMutedReason,
     toggleMic,
     setVolume,
     setMasterVolume,

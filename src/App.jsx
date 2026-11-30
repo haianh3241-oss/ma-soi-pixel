@@ -306,6 +306,25 @@ export default function App() {
     });
   };
 
+  const inGame = Boolean(room) && room.phase !== PHASES.LOBBY && room.phase !== PHASES.GAME_OVER;
+  const isLobbyCourtyard = Boolean(room) && room.phase === PHASES.LOBBY && lobbyViewMode === 'courtyard';
+  const showArenaShell = !artStudioMode && Boolean(room) && (inGame || isLobbyCourtyard);
+
+  useEffect(() => {
+    document.body.classList.toggle('arena-locked', Boolean(showArenaShell));
+    const blockSelect = (e) => {
+      if (!showArenaShell) return;
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+      e.preventDefault();
+    };
+    document.addEventListener('selectstart', blockSelect);
+    return () => {
+      document.body.classList.remove('arena-locked');
+      document.removeEventListener('selectstart', blockSelect);
+    };
+  }, [showArenaShell]);
+
   if (artStudioMode) {
     return (
       <ArtStudioPreview
@@ -332,12 +351,15 @@ export default function App() {
   }
 
   const myRoleDef = room.selfPrivate?.role ? ROLES[room.selfPrivate.role] : null;
-  const inGame = room.phase !== PHASES.LOBBY && room.phase !== PHASES.GAME_OVER;
-  const isLobbyCourtyard = room.phase === PHASES.LOBBY && lobbyViewMode === 'courtyard';
-  const showArenaShell = inGame || isLobbyCourtyard;
 
   return (
-    <div className={showArenaShell ? 'relative w-full h-dvh overflow-hidden' : 'min-h-dvh w-full flex flex-col'}>
+    <div
+      className={
+        showArenaShell
+          ? 'fixed inset-0 w-full h-dvh overflow-hidden touch-none overscroll-none select-none'
+          : 'min-h-dvh w-full flex flex-col'
+      }
+    >
       {room.phase === PHASES.LOBBY && lobbyViewMode === 'settings' ? (
         <div className="flex flex-col min-h-dvh">
           <header className="sticky top-0 z-30 px-3 h-12 bg-[#1c1614] border-b-2 border-[#110d0c] flex items-center justify-between shrink-0">
@@ -517,6 +539,13 @@ export default function App() {
               >
                 <LogOut className="w-4 h-4" />
               </button>
+            </div>
+          )}
+
+          {/* Auto-Muted Wolf Reminder Banner at Dawn */}
+          {voiceChat.autoMutedReason && showArenaShell && (
+            <div className="pointer-events-none fixed top-24 sm:top-16 left-1/2 -translate-x-1/2 z-[180] ggd-card border-amber-400 bg-[#2a1f16]/95 px-3.5 py-1.5 text-xs font-extrabold text-amber-200 shadow-2xl text-center max-w-[90vw]">
+              {voiceChat.autoMutedReason}
             </div>
           )}
 
