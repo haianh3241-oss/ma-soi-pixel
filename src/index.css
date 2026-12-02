@@ -342,12 +342,10 @@ select,
 
 @keyframes campfireFlicker {
   0%, 100% {
-    transform: scale(1) translateY(0);
-    filter: drop-shadow(0 0 18px rgba(251, 146, 60, 0.85));
+    transform: scale(1) translate3d(0, 0, 0);
   }
   50% {
-    transform: scale(1.045) translateY(-2px);
-    filter: drop-shadow(0 0 28px rgba(250, 204, 21, 0.98));
+    transform: scale(1.045) translate3d(0, -2px, 0);
   }
 }
 
@@ -463,12 +461,22 @@ select,
 .anim-melee-arc { animation: meleeArc 0.28s ease-out forwards; }
 .anim-night-pulse { animation: nightPulse 1.4s ease-out forwards; }
 
+/* GPU-cheap speaking & wolf indicators (avoids expensive per-frame drop-shadow offscreen passes) */
 .speaking-ring {
-  filter: drop-shadow(0 0 8px #4ade80) drop-shadow(0 0 16px rgba(74, 222, 128, 0.95));
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.72), 0 0 14px rgba(74, 222, 128, 0.45);
 }
 
 .wolf-eye-glow {
-  filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.95)) drop-shadow(0 0 16px rgba(239, 68, 68, 0.72));
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.55);
+}
+
+/* Ultra-Smooth mode disables backdrop blurs & ambient smoke on low-end phones */
+.perf-ultra-smooth * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.perf-ultra-smooth .anim-smoke {
+  display: none !important;
 }
 
 /* =========================================================
@@ -480,6 +488,24 @@ select,
   will-change: transform;
   transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+
+/* IDLE BREATHING CYCLE (2.8s calm GPU breathing — zero animated WebP CPU decoding!) */
+@keyframes rigIdleBody {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1, 1); }
+  50% { transform: translate3d(0, 0.8px, 0) scale(1.016, 0.985); }
+}
+@keyframes rigIdleHead {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-0.6deg); }
+  50% { transform: translate3d(0, 0.7px, 0) rotate(0.8deg); }
+}
+@keyframes rigIdleArm {
+  0%, 100% { transform: rotate(-1.5deg); }
+  50% { transform: rotate(2.2deg); }
+}
+.rig-pose-idle .rig-body { animation: rigIdleBody 2.8s ease-in-out infinite; }
+.rig-pose-idle .rig-head { animation: rigIdleHead 2.8s ease-in-out -0.1s infinite; }
+.rig-pose-idle .rig-arm-a { animation: rigIdleArm 2.8s ease-in-out -0.08s infinite; }
+.rig-pose-idle .rig-arm-b { animation: rigIdleArm 2.8s ease-in-out -0.15s infinite; }
 .rig-head,
 .rig-torso,
 .rig-arm-a,

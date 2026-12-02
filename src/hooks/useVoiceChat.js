@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { decodeAdpcm, downsampleTo16k, encodeAdpcm } from '../audio/adpcm.js';
+import { sfx } from '../audio/sfx.js';
 
 export function useVoiceChat({ socket, room, myId, voicePerms }) {
   const [micEnabled, setMicEnabled] = useState(false); // user wants mic ON
@@ -48,27 +49,28 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
 
   const ensureAudioOutput = useCallback(() => {
     if (typeof window === 'undefined') return null;
-    if (!audioCtxRef.current) {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return null;
-      const ctx = new Ctx();
-      // Gentle broadcast limiter so voices stay even without pumping/ducking
-      const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -8;
-      compressor.knee.value = 12;
-      compressor.ratio.value = 3;
-      compressor.attack.value = 0.005;
-      compressor.release.value = 0.2;
+    if (!audioCtxRef.current || !compressorRef.current) {
+      // Share the single AudioContext with GameAudioEngine (prevents hardware audio mixer conflicts on mobile!)
+      const ctx = sfx.ensureCtx();
+      if (!ctx) return null;
+      if (!compressorRef.current) {
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -8;
+        compressor.knee.value = 12;
+        compressor.ratio.value = 3;
+        compressor.attack.value = 0.005;
+        compressor.release.value = 0.2;
 
-      const masterGain = ctx.createGain();
-      masterGain.gain.value = masterVolumeRef.current;
+        const masterGain = ctx.createGain();
+        masterGain.gain.value = masterVolumeRef.current;
 
-      compressor.connect(masterGain);
-      masterGain.connect(ctx.destination);
+        compressor.connect(masterGain);
+        masterGain.connect(ctx.destination);
 
+        compressorRef.current = compressor;
+        masterGainRef.current = masterGain;
+      }
       audioCtxRef.current = ctx;
-      compressorRef.current = compressor;
-      masterGainRef.current = masterGain;
     }
     if (audioCtxRef.current.state === 'suspended') {
       audioCtxRef.current.resume().catch(() => {});
@@ -167,7 +169,8 @@ export function useVoiceChat({ socket, room, myId, voicePerms }) {
       presence.Q.value = 1.0;
       presence.gain.value = 3.5;
 
-      const processor = ctx.createScriptProcessor(2048, 1, 1);
+      // 4096 samples (~85ms @ 48kHz) halves network packet rate & BufferSource allocations without hurting speech clarity
+      const processor = ctx.createScriptProcessor(4096, 1, 1);
       const zeroOut = ctx.createGain();
       zeroOut.gain.value = 0;
 

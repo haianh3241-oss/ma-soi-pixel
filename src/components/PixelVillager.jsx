@@ -142,7 +142,7 @@ function PixelVillager({
 
   const puppetPose =
     !still && !isReacting && !wolfFormRole && !isGhostRender && !isSleeping && rigReady
-      ? alive && ['walk', 'run', 'jump', 'punch', 'kick', 'hit'].includes(animState)
+      ? alive && ['idle', 'walk', 'run', 'jump', 'punch', 'kick', 'hit'].includes(animState)
         ? animState
         : null
       : null;
@@ -171,7 +171,8 @@ function PixelVillager({
   } else if (isSleeping && !sleepFallback) {
     spriteSrc = ASSET_PATHS.characterSleep(avatarId);
   } else {
-    spriteSrc = ASSET_PATHS.characterIdle(avatarId);
+    // Lightweight static portrait while 7-layer rig parts finish preloading (avoids 280KB 14-frame WebP decode!)
+    spriteSrc = ASSET_PATHS.characterIcon(avatarId);
   }
 
   const motionClass = isGhostRender || (!alive && !isGhostRender)

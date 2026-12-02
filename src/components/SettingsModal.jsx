@@ -28,6 +28,8 @@ export default function SettingsModal({
   voiceChat,
   controlsSettings,
   onChangeControlsSettings,
+  ultraSmooth = false,
+  onToggleUltraSmooth,
   onOpenTouchEditor,
   copied = false,
   onCopyInvite,
@@ -262,6 +264,18 @@ export default function SettingsModal({
 
               {controlsSettings && onChangeControlsSettings && (
                 <div className="px-panel-dark p-3 flex flex-col gap-2.5 text-xs">
+                  {onToggleUltraSmooth && (
+                    <label className="flex items-center justify-between gap-2 cursor-pointer text-emerald-200 font-bold">
+                      <span>⚡ Đồ họa Siêu Mượt (Tối ưu máy yếu / Đông người)</span>
+                      <input
+                        type="checkbox"
+                        checked={ultraSmooth}
+                        onChange={(e) => onToggleUltraSmooth(e.target.checked)}
+                        className="w-4 h-4 accent-emerald-400"
+                      />
+                    </label>
+                  )}
+
                   <label className="flex items-center justify-between gap-2 cursor-pointer">
                     <span>🖱️ Click chuột xuống sân để di chuyển</span>
                     <input

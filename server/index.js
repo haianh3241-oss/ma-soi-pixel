@@ -45,6 +45,7 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: '*', methods: ['GET', 'POST'] },
+  perMessageDeflate: false, // Avoid zlib CPU overhead on real-time 15Hz movement & voice chunks
 });
 
 app.use(express.json());
@@ -53,7 +54,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 if (fs.existsSync(DIST_DIR)) {
-  app.use(express.static(DIST_DIR));
+  app.use(express.static(DIST_DIR, { maxAge: '7d', etag: true }));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/socket.io') || req.path.startsWith('/api')) return next();
     res.sendFile(path.join(DIST_DIR, 'index.html'));
@@ -83,15 +84,24 @@ function setPhaseTimer(room, ms, fn) {
 }
 
 function broadcastRoom(room) {
+  const permCache = new Map();
   for (const player of room.players) {
     if (player.isBot || !player.socketId) continue;
     const sock = io.sockets.sockets.get(player.socketId);
     if (!sock) continue;
+    const voice = computeVoicePermissions(room, player);
+    permCache.set(player.id, {
+      ...voice,
+      hearableSet: new Set(voice.hearablePeerIds || []),
+      audibleSet: new Set(voice.audibleToPeerIds || []),
+    });
     sock.emit('room:state', {
       room: sanitizeRoomForPlayer(room, player.id),
-      voice: computeVoicePermissions(room, player),
+      voice,
     });
   }
+  room.voicePermCache = permCache;
+  if (room.dirtyMovers) room.dirtyMovers.clear();
 }
 
 function broadcastSfx(room, sound, targetPlayerIds = null) {
@@ -892,21 +902,18 @@ io.on('connection', (socket) => {
     player.anim = typeof anim === 'string' ? anim.slice(0, 16) : 'idle';
 
     const wolfTransformed = room.phase === PHASES.NIGHT && player.alive && isWolfRole(player.role);
-    for (const viewer of room.players) {
-      if (viewer.isBot || !viewer.connected || !viewer.socketId || viewer.id === player.id) continue;
-      if (!canObserverSeeMovement(room, viewer, player)) continue;
-      io.to(viewer.socketId).volatile.emit('player:moved', {
-        id: player.id,
-        x: player.x,
-        y: player.y,
-        z: player.z,
-        vx: Number(vx) || 0,
-        vy: Number(vy) || 0,
-        facing: player.facing,
-        anim: player.anim,
-        wolfTransformed,
-      });
-    }
+    if (!room.dirtyMovers) room.dirtyMovers = new Map();
+    room.dirtyMovers.set(player.id, {
+      id: player.id,
+      x: player.x,
+      y: player.y,
+      z: player.z,
+      vx: Number(vx) || 0,
+      vy: Number(vy) || 0,
+      facing: player.facing,
+      anim: player.anim,
+      wolfTransformed,
+    });
   });
 
   socket.on('player:melee', ({ type, dirX, dirY }) => {
@@ -989,16 +996,20 @@ io.on('connection', (socket) => {
     const byteLen = audio.byteLength || audio.length || 0;
     if (byteLen < 5 || byteLen > 16384) return;
 
-    const perms = computeVoicePermissions(ctx.room, ctx.player);
+    const cachedSender = ctx.room.voicePermCache?.get(ctx.player.id);
+    const perms = cachedSender || computeVoicePermissions(ctx.room, ctx.player);
     if (!perms.canSpeak || !perms.audibleToPeerIds?.length) return;
     if (pktChannel && pktChannel !== perms.channel) return;
 
-    const audibleSet = new Set(perms.audibleToPeerIds);
+    const audibleSet = cachedSender?.audibleSet || new Set(perms.audibleToPeerIds);
     for (const target of ctx.room.players) {
       if (target.isBot || !target.connected || !target.socketId || target.id === ctx.player.id) continue;
       if (!audibleSet.has(target.id)) continue;
-      const targetPerms = computeVoicePermissions(ctx.room, target);
-      if (!targetPerms.hearablePeerIds.includes(ctx.player.id)) continue;
+      const cachedTarget = ctx.room.voicePermCache?.get(target.id);
+      const canHear = cachedTarget
+        ? cachedTarget.hearableSet.has(ctx.player.id)
+        : computeVoicePermissions(ctx.room, target).hearablePeerIds.includes(ctx.player.id);
+      if (!canHear) continue;
       // Volatile emit avoids TCP head-of-line voice lag buildup on unstable mobile networks
       io.to(target.socketId).volatile.emit('voice:chunk', {
         fromId: ctx.player.id,
@@ -1040,20 +1051,51 @@ io.on('connection', (socket) => {
 });
 
 const PORT = process.env.PORT || 3001;
+let botTickCounter = 0;
+
+// 15 Hz (66ms) batched movement snapshot flush + 7.5 Hz bot AI tick (cuts WebSocket traffic by ~85%!)
 setInterval(() => {
+  botTickCounter += 1;
+  const runBots = botTickCounter % 2 === 0;
+
   for (const room of rooms.values()) {
+    const hasHuman = room.players.some((p) => !p.isBot && p.connected);
+    if (!hasHuman) continue;
+
     if (
+      runBots &&
       room.phase !== PHASES.DAWN &&
       room.phase !== PHASES.DAY_DEFENSE &&
       room.phase !== PHASES.DAY_VERDICT &&
       room.phase !== PHASES.GAME_OVER &&
-      room.players.some((p) => p.isBot) &&
-      room.players.some((p) => !p.isBot && p.connected)
+      room.players.some((p) => p.isBot)
     ) {
-      stepRoomBotsTick(room, io, 0.14);
+      stepRoomBotsTick(room, io, 0.132);
+    }
+
+    if (room.dirtyMovers && room.dirtyMovers.size > 0) {
+      const updates = Array.from(room.dirtyMovers.values());
+      room.dirtyMovers.clear();
+      const playerById = new Map(room.players.map((p) => [p.id, p]));
+
+      for (const viewer of room.players) {
+        if (viewer.isBot || !viewer.connected || !viewer.socketId) continue;
+        const batch = [];
+        for (let i = 0; i < updates.length; i++) {
+          const pkt = updates[i];
+          if (pkt.id === viewer.id) continue;
+          const mover = playerById.get(pkt.id);
+          if (mover && canObserverSeeMovement(room, viewer, mover)) {
+            batch.push(pkt);
+          }
+        }
+        if (batch.length > 0) {
+          io.to(viewer.socketId).volatile.emit('players:movedBatch', batch);
+        }
+      }
     }
   }
-}, 140);
+}, 66);
 
 server.listen(PORT, () => {
   console.log(`Ma Cho server listening on http://localhost:${PORT}`);

@@ -368,7 +368,6 @@ export function preloadRoomVillagers(avatarIds = []) {
       preloadedIds.add(id);
 
       const baseUrls = [
-        `/ma-cho/${cfg.slug}/idle.webp`,
         `/ma-cho/${cfg.slug}/sleep.png`,
         `/ma-cho/${cfg.slug}/ghost.png`,
       ];

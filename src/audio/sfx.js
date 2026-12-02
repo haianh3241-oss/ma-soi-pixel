@@ -51,9 +51,19 @@ class GameAudioEngine {
 
   preloadAll() {
     if (typeof window === 'undefined') return;
-    const urls = new Set(Object.values(WAV_SFX));
-    for (const url of urls) {
-      this.loadWavBuffer(url);
+    const urls = [...new Set(Object.values(WAV_SFX))];
+    let idx = 0;
+    const loadNext = () => {
+      if (idx >= urls.length) return;
+      this.loadWavBuffer(urls[idx++]);
+      if (idx < urls.length) {
+        setTimeout(loadNext, 90);
+      }
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(loadNext, { timeout: 600 });
+    } else {
+      setTimeout(loadNext, 120);
     }
   }
 

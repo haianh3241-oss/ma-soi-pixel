@@ -225,6 +225,13 @@ export function usePlayerController({
       }
     };
 
+    const handleMovedBatch = (list) => {
+      if (!Array.isArray(list)) return;
+      for (let i = 0; i < list.length; i++) {
+        handleMoved(list[i]);
+      }
+    };
+
     const handleMeleeHit = (pkt) => {
       if (!pkt) return;
       const now = performance.now();
@@ -268,9 +275,11 @@ export function usePlayerController({
     };
 
     socket.on('player:moved', handleMoved);
+    socket.on('players:movedBatch', handleMovedBatch);
     socket.on('player:meleeHit', handleMeleeHit);
     return () => {
       socket.off('player:moved', handleMoved);
+      socket.off('players:movedBatch', handleMovedBatch);
       socket.off('player:meleeHit', handleMeleeHit);
     };
   }, [socket, myId, canMove, onSlashVfx]);

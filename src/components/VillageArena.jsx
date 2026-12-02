@@ -2,7 +2,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { Bot, Check, Copy, Play, Settings, Tag, Vote, X } from 'lucide-react';
 import { INTERACTIONS, PHASES, SUSPECT_TAGS } from '../../shared/constants.js';
 import { ASSET_PATHS } from '../../graphics-pack/themeConfig.js';
-import PixelVillager from './PixelVillager.jsx';
+import ArenaActor, { getInteractionEmoji } from './ArenaActor.jsx';
 import VillagerPuppetRig from './VillagerPuppetRig.jsx';
 import GallowsStage from './GallowsStage.jsx';
 import VirtualJoystick from './VirtualJoystick.jsx';
@@ -162,8 +162,26 @@ export default function VillageArena({
   const actionHandlersRef = useRef({ primary: null, secondary: null });
 
   const [actorAnims, setActorAnims] = useState({}); // id -> { anim, wolf }
-  const [dustPuffs, setDustPuffs] = useState([]);
   const [slashVfx, setSlashVfx] = useState([]);
+  const [ultraSmooth, setUltraSmooth] = useState(() => {
+    try {
+      return localStorage.getItem('macho_ultra_smooth') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const dustPoolRefs = useRef([]);
+  const dustCursorRef = useRef(0);
+  const ultraSmoothRef = useRef(ultraSmooth);
+  ultraSmoothRef.current = ultraSmooth;
+
+  const toggleUltraSmooth = useCallback((val) => {
+    const next = Boolean(val);
+    setUltraSmooth(next);
+    try {
+      localStorage.setItem('macho_ultra_smooth', next ? '1' : '0');
+    } catch {}
+  }, []);
 
   const seenProjectilesRef = useRef(new Set());
   const prevDefenseKeyRef = useRef(null);
@@ -248,12 +266,23 @@ export default function VillageArena({
     });
   }, []);
 
-  const handleDustBurst = useCallback(({ x, y, count = 3 }) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setDustPuffs((prev) => [...prev.slice(-18), { id, x, y, count }]);
-    setTimeout(() => {
-      setDustPuffs((prev) => prev.filter((d) => d.id !== id));
-    }, 460);
+  const handleDustBurst = useCallback(({ x, y }) => {
+    if (ultraSmoothRef.current) return;
+    const pool = dustPoolRefs.current;
+    const el = pool[dustCursorRef.current % 8];
+    dustCursorRef.current += 1;
+    if (!el) return;
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.style.zIndex = String(Math.round(y + 4));
+    el.style.opacity = '0.85';
+    el.animate?.(
+      [
+        { transform: 'translate3d(-50%, -50%, 0) scale(0.55)', opacity: 0.85 },
+        { transform: 'translate3d(-50%, -140%, 0) scale(1.4)', opacity: 0 },
+      ],
+      { duration: 420, easing: 'ease-out', fill: 'forwards' }
+    );
   }, []);
 
   const handleSlashVfx = useCallback((fx) => {
@@ -334,19 +363,20 @@ export default function VillageArena({
     }
   }, [room.phase, room.dayCount, room.accusedId]);
 
-  const bindActorDom = (id, part) => (el) => {
+  const registerActorDom = useCallback((id, part, el) => {
     if (!actorNodeMapRef.current.has(id)) {
       actorNodeMapRef.current.set(id, {});
     }
     const entry = actorNodeMapRef.current.get(id);
     if (el) entry[part] = el;
     else if (entry) delete entry[part];
-  };
+  }, []);
 
-  const triggerHeavyShake = () => {
+  const triggerHeavyShake = useCallback(() => {
+    if (ultraSmoothRef.current) return;
     setArenaShake(true);
     setTimeout(() => setArenaShake(false), 180);
-  };
+  }, []);
 
   // Helper: Sprint hero to target's courtyard spot if far during Night before firing skill!
   const performOrWalkNightAction = (targetPlayer, actionFn) => {
@@ -478,6 +508,13 @@ export default function VillageArena({
     setSelectedTargetId((cur) => (cur === p.id ? null : p.id));
     setTagMenuOpen(false);
   };
+
+  const seatClickRef = useRef(null);
+  seatClickRef.current = (e, id) => {
+    const p = room.players.find((pl) => pl.id === id);
+    if (p) handleSeatClick(e, p);
+  };
+  const handleSelectActorById = useCallback((e, id) => seatClickRef.current?.(e, id), []);
 
   const handleStageClick = (e) => {
     setSelectedTargetId(null);
@@ -746,7 +783,9 @@ export default function VillageArena({
         controller.setWaypoint(wx, wy);
       }}
       onPointerMove={controller.handleArenaPointerMove}
-      className={`relative w-full h-full overflow-hidden select-none bg-[#171211] ${arenaShake ? 'anim-arena-shake' : ''}`}
+      className={`relative w-full h-full overflow-hidden select-none bg-[#171211] ${arenaShake ? 'anim-arena-shake' : ''} ${
+        ultraSmooth ? 'perf-ultra-smooth' : ''
+      }`}
     >
       {/* CAMERA-TRACKED 1600x900 2.5D COURTYARD WORLD */}
       <div
@@ -759,20 +798,13 @@ export default function VillageArena({
         }}
         className="absolute top-0 left-0 will-change-transform"
       >
-        {/* LAYER 1: Day / Night Painted Sân Đình Backgrounds */}
-        <div
-          className="pointer-events-none absolute inset-0 bg-cover bg-center transition-opacity duration-1000"
-          style={{
-            backgroundImage: `url('${ASSET_PATHS.dayBackground}')`,
-            opacity: isNight ? 0 : 1,
-          }}
-        />
-        <div
-          className="pointer-events-none absolute inset-0 bg-cover bg-center transition-opacity duration-1000"
-          style={{
-            backgroundImage: `url('${ASSET_PATHS.nightBackground}')`,
-            opacity: isNight ? 1 : 0,
-          }}
+        {/* LAYER 1: Active Day OR Night Painted Sân Đình Background (single VRAM layer!) */}
+        <img
+          src={isNight ? ASSET_PATHS.nightBackground : ASSET_PATHS.dayBackground}
+          alt=""
+          draggable={false}
+          decoding="async"
+          className="pointer-events-none absolute inset-0 w-full h-full object-cover"
         />
 
         {/* Debug Collision Overlay (Toggle via ESC Menu) */}
@@ -880,7 +912,7 @@ export default function VillageArena({
                   alt="Chiếu ngủ"
                   draggable={false}
                   decoding="async"
-                  className="w-full h-full object-contain opacity-95 drop-shadow-[0_4px_6px_rgba(0,0,0,0.55)]"
+                  className="w-full h-full object-contain opacity-95"
                 />
                 {isMyMat && canMoveNow && (
                   <span className="absolute -bottom-3 rounded-full bg-amber-950/90 border border-amber-400/70 px-1.5 py-0.2 text-[9px] font-black text-amber-200 whitespace-nowrap shadow">
@@ -894,15 +926,17 @@ export default function VillageArena({
         {/* LAYER 4: Campfire Center */}
         <CampfireCenter isNight={isNight} />
 
-        {/* LAYER 5: Footstep Dust & Melee Slash Arcs */}
-        {dustPuffs.map((d) => (
+        {/* LAYER 5: Zero-setState DOM Dust Pool & Melee Slash Arcs */}
+        {[0, 1, 2, 3, 4, 5, 6, 7].map((slot) => (
           <div
-            key={d.id}
-            style={{ left: d.x, top: d.y, zIndex: Math.round(d.y + 4) }}
-            className="pointer-events-none absolute anim-dust-puff flex gap-1"
+            key={`dust-${slot}`}
+            ref={(el) => {
+              dustPoolRefs.current[slot] = el;
+            }}
+            style={{ opacity: 0, left: -100, top: -100 }}
+            className="pointer-events-none absolute flex gap-1"
           >
-            <span className="w-3.5 h-3.5 rounded-full bg-amber-100/75 blur-[1px]" />
-            {d.count > 3 && <span className="w-2.5 h-2.5 rounded-full bg-amber-200/70 blur-[1px]" />}
+            <span className="w-3.5 h-3.5 rounded-full bg-amber-100/70" />
           </div>
         ))}
 
@@ -959,7 +993,7 @@ export default function VillageArena({
           })}
         </div>
 
-        {/* LAYER 8: 60 FPS Y-Sorted Actors (Living Players, Transformed Night Wolves & Ghosts) */}
+        {/* LAYER 8: 60 FPS Isolated Memo Actors (Living Players, Transformed Night Wolves & Ghosts) */}
         {visibleActors.map((p, idx) => {
           const isMe = p.id === me?.id;
           const isAccused =
@@ -967,16 +1001,15 @@ export default function VillageArena({
             room.accusedId === p.id;
           const isSpeaking = Boolean(speakingPeers[p.id]);
           const voteCount = dayVoteTally[p.id] || 0;
-          const tagId = suspectTags[p.id];
-          const tagDef = tagId ? SUSPECT_TAGS.find((t) => t.id === tagId) : null;
+          const tagId = suspectTags[p.id] || null;
           const wolfVotersOnP =
             isNight && isWolfRole(myRole)
               ? Object.entries(priv?.wolfVotes || {})
                   .filter(([, tid]) => tid === p.id)
                   .map(([wid]) => room.players.find((pl) => pl.id === wid)?.name || 'Sói')
               : [];
-          const wolfTargeting = wolfVotersOnP.length > 0;
-          const wolfCurseTarget = wolfTargeting && Boolean(priv?.curseActive);
+          const wolfLabel = wolfVotersOnP.length > 0 ? wolfVotersOnP.join(' + ') : null;
+          const wolfCurseTarget = Boolean(wolfLabel && priv?.curseActive);
           const cupidPicked = cupidPick.includes(p.id);
           const isPointerTarget = pointerTarget?.id === p.id;
           const isExplicitSelected = activeTargetId === p.id || cupidPicked;
@@ -997,7 +1030,7 @@ export default function VillageArena({
                       ? 'text-pink-300'
                       : 'text-amber-300';
 
-          const reactions = activeReactions.filter((r) => r.targetId === p.id);
+          const lastReaction = activeReactions.findLast?.((r) => r.targetId === p.id) || null;
           const bubble = chatBubbles[p.id];
 
           const aState = actorAnims[p.id] || {
@@ -1005,159 +1038,49 @@ export default function VillageArena({
             wolf: Boolean(p.wolfTransformed),
           };
           const wolfRoleSprite = aState.wolf ? (p.role === 'cursed_wolf' ? 'cursed_wolf' : 'werewolf') : null;
-          const initX = p.x ?? 800;
-          const initY = p.y ?? 650;
 
           return (
-            <div
+            <ArenaActor
               key={p.id}
-              data-seat-click="true"
-              ref={bindActorDom(p.id, 'root')}
-              onClick={(e) => handleSeatClick(e, p)}
-              style={{
-                left: 0,
-                top: 0,
-                width: 96,
-                height: 102,
-                transform: `translate3d(${initX}px, ${initY}px, 0) translate(-50%, -88%)`,
-                zIndex: isSelected ? 910 : Math.round(initY),
-              }}
-              className={`absolute flex flex-col items-center justify-end ${
-                targetable || selectedThrow ? 'cursor-pointer' : ''
-              }`}
-            >
-              {/* Ground shadow stays anchored on bricks while body jumps/floats (GPU radial gradient) */}
-              <div
-                ref={bindActorDom(p.id, 'shadow')}
-                className={`pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full ${
-                  wolfRoleSprite ? 'shadow-ground-wolf' : 'shadow-ground-soft'
-                }`}
-                style={{ width: 60, height: 16 }}
-              />
-
-              {/* Clean Overhead Target Pointer ▼ ONLY (no ground circle!) */}
-              {isPointerTarget && (
-                <div
-                  className={`pointer-events-none anim-target-pointer absolute -top-5 left-1/2 z-[45] flex items-center justify-center ${pointerColorClass}`}
-                >
-                  <svg
-                    width="18"
-                    height="14"
-                    viewBox="0 0 18 14"
-                    className="drop-shadow-[0_2px_1px_rgba(12,8,7,0.95)]"
-                  >
-                    <path d="M9 13L1.5 1.5H16.5L9 13Z" fill="currentColor" stroke="#140f0e" strokeWidth="2" />
-                  </svg>
-                </div>
-              )}
-
-              {/* Wolf Pack Vote Consensus Tags (visible ONLY to fellow Wolves at Night) */}
-              {wolfTargeting && (
-                <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 z-[46] flex flex-wrap justify-center gap-0.5 max-w-[140px]">
-                  <span className="rounded-full bg-red-950/95 border border-rose-400 px-1.5 py-0.2 text-[9px] font-black text-rose-100 shadow whitespace-nowrap">
-                    {wolfCurseTarget ? '🩸' : '🐺'} {wolfVotersOnP.join(' + ')}
-                  </span>
-                </div>
-              )}
-
-              {bubble && (
-                <div
-                  key={bubble.id}
-                  className="anim-chat-bubble pointer-events-none absolute -top-9 left-1/2 z-40 max-w-[160px] rounded-xl bg-white text-black px-2.5 py-0.5 text-[11px] font-extrabold shadow-lg border-2 border-[#0b0d17] truncate"
-                >
-                  {bubble.text}
-                </div>
-              )}
-
-              {reactions.map((r) => {
-                const item = INTERACTIONS.find((i) => i.id === r.itemId);
-                return (
-                  <div
-                    key={r.id}
-                    className="anim-reaction pointer-events-none absolute -top-6 left-1/2 z-40 text-2xl drop-shadow"
-                  >
-                    {item?.emoji}
-                  </div>
-                );
-              })}
-
-              {/* 60 FPS Body Rig (Z-jump, facing flip, run tilt) */}
-              <div
-                ref={bindActorDom(p.id, 'body')}
-                style={{ transformOrigin: '50% 88%' }}
-                className={`relative rounded-full ${isSpeaking ? 'speaking-ring' : ''} ${
-                  isExplicitSelected && (isNight || isHunterActive)
-                    ? isHunterActive
-                      ? 'ring-2 ring-red-500'
-                      : wolfCurseTarget
-                        ? 'ring-2 ring-purple-400'
-                        : 'ring-2 ring-amber-400'
-                    : ''
-                }`}
-              >
-                <div className="pointer-events-none absolute -top-1 -left-2 flex gap-0.5 text-xs z-20">
-                  {p.mayorRevealed && <span>🎖️</span>}
-                  {p.isLover && <span>💘</span>}
-                  {p.role && isWolfRole(p.role) && !isMe && <span>🐺</span>}
-                  {!p.alive && <span title="Hồn ma">👻</span>}
-                  {wolfCurseTarget ? (
-                    <span className="animate-bounce">🩸</span>
-                  ) : (
-                    wolfTargeting && <span className="animate-bounce">🐾</span>
-                  )}
-                  {cupidPicked && <span>💘</span>}
-                  {isHunterActive && p.alive && p.id !== me?.id && isSelected && <span>🎯</span>}
-                </div>
-
-                <PixelVillager
-                  avatarId={p.avatarId}
-                  alive={p.alive}
-                  size={96}
-                  hideShadow={true}
-                  isNight={isNight}
-                  eyeState={getEyeState(p)}
-                  animState={aState.anim}
-                  wolfFormRole={wolfRoleSprite}
-                  isSpeaking={isSpeaking}
-                  isAccused={isAccused}
-                  emoteKey={emoteTriggers[p.id] ?? null}
-                  staggerIndex={idx}
-                  enablePoke={false}
-                  onHeavyImpact={triggerHeavyShake}
-                />
-              </div>
-
-              {/* Nameplate & Badges */}
-              <div className="relative z-30 flex items-center gap-1 -mt-1">
-                <span
-                  className={`sc-nameplate px-2.5 py-0.5 text-[11px] font-extrabold max-w-[116px] truncate ${
-                    isMe
-                      ? 'text-amber-300 border-amber-400/80'
-                      : !p.alive
-                        ? 'text-sky-300 border-sky-400/60'
-                        : wolfRoleSprite
-                          ? 'text-red-300 border-red-500/70'
-                          : 'text-white'
-                  }`}
-                >
-                  {!p.alive ? `👻 ${p.name}` : wolfRoleSprite ? `🐺 ${p.name}` : p.name}
-                </span>
-                {voteCount > 0 && (room.phase === PHASES.DAY_DISCUSS || room.phase === PHASES.DAY_DEFENSE) && (
-                  <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-black text-white border-2 border-[#090b14]">
-                    {voteCount}
-                  </span>
-                )}
-              </div>
-
-              {tagDef && (
-                <span
-                  className="mt-0.5 px-1.5 py-0.2 rounded-full text-[9.5px] font-extrabold bg-[#191413]/95 border border-black"
-                  style={{ color: tagDef.color }}
-                >
-                  {tagDef.icon} {tagDef.label}
-                </span>
-              )}
-            </div>
+              id={p.id}
+              name={p.name}
+              avatarId={p.avatarId}
+              alive={p.alive}
+              role={p.role}
+              mayorRevealed={Boolean(p.mayorRevealed)}
+              isLover={Boolean(p.isLover)}
+              initX={p.x ?? 800}
+              initY={p.y ?? 650}
+              isMe={isMe}
+              isNight={isNight}
+              eyeState={getEyeState(p)}
+              animState={aState.anim}
+              wolfRoleSprite={wolfRoleSprite}
+              isAccused={isAccused}
+              isSpeaking={isSpeaking}
+              showVoteBadge={room.phase === PHASES.DAY_DISCUSS || room.phase === PHASES.DAY_DEFENSE}
+              voteCount={voteCount}
+              tagId={tagId}
+              wolfLabel={wolfLabel}
+              wolfCurseTarget={wolfCurseTarget}
+              cupidPicked={cupidPicked}
+              isPointerTarget={isPointerTarget}
+              pointerColorClass={pointerColorClass}
+              isExplicitSelected={isExplicitSelected}
+              isSelected={isSelected}
+              isHunterActive={isHunterActive}
+              targetable={targetable}
+              selectedThrow={Boolean(selectedThrow)}
+              bubbleId={bubble?.id || null}
+              bubbleText={bubble?.text || ''}
+              reactionKey={lastReaction?.id || null}
+              reactionEmoji={lastReaction ? getInteractionEmoji(lastReaction.itemId) : null}
+              emoteKey={emoteTriggers[p.id] ?? null}
+              staggerIndex={idx}
+              onRegisterDom={registerActorDom}
+              onSelectActor={handleSelectActorById}
+              onHeavyImpact={triggerHeavyShake}
+            />
           );
         })}
       </div>
@@ -1913,6 +1836,8 @@ export default function VillageArena({
         voiceChat={voiceChat}
         controlsSettings={controller.settings}
         onChangeControlsSettings={controller.setSettings}
+        ultraSmooth={ultraSmooth}
+        onToggleUltraSmooth={toggleUltraSmooth}
         onOpenTouchEditor={() => setTouchEditorOpen(true)}
         copied={copied}
         onCopyInvite={onCopyInvite}

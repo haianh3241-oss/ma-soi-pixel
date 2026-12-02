@@ -193,21 +193,19 @@ export function stepRoomBotsTick(room, io, dt = 0.14) {
 
     const wolfTransformed =
       isNight && room.nightStage === 'EARLY' && !room.nightActions?.wolfLocked && bot.alive && isWolfRole(bot.role);
-    for (const viewer of room.players) {
-      if (viewer.isBot || !viewer.connected || !viewer.socketId) continue;
-      if (!canObserverSeeMovement(room, viewer, bot)) continue;
-      io.to(viewer.socketId).volatile.emit('player:moved', {
-        id: bot.id,
-        x: nextRx,
-        y: nextRy,
-        z: bot.alive ? 0 : 16,
-        vx: 0,
-        vy: 0,
-        facing: bot.facing,
-        anim: bot.anim,
-        wolfTransformed,
-      });
-    }
+    const pkt = {
+      id: bot.id,
+      x: nextRx,
+      y: nextRy,
+      z: bot.alive ? 0 : 16,
+      vx: 0,
+      vy: 0,
+      facing: bot.facing,
+      anim: bot.anim,
+      wolfTransformed,
+    };
+    if (!room.dirtyMovers) room.dirtyMovers = new Map();
+    room.dirtyMovers.set(bot.id, pkt);
   }
 }
 
